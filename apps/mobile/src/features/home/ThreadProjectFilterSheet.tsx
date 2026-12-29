@@ -1,8 +1,10 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
+import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import { useGT } from "gt-react-native";
 import { useRef, useState } from "react";
 import { type TextInputInstance, View } from "react-native";
 
+import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { SearchField } from "../../components/ui/SearchField";
 import { SelectionRow } from "../../components/ui/SelectionRow";
@@ -88,7 +90,18 @@ export function ThreadProjectFilterSheet(props: {
           renderItem={({ item, index }) => (
             <SelectionRow
               title={item.title}
-              icon={item.representative.isScratch ? "bubble.left" : "folder"}
+              icon={item.representative.isScratch ? "bubble.left" : undefined}
+              leading={
+                <ProjectFavicon
+                  environmentId={item.representative.environmentId}
+                  faviconPath={item.representative.faviconPath}
+                  projectIcon={item.representative.projectIcon}
+                  projectTitle={item.representative.title}
+                  workspaceRoot={item.representative.workspaceRoot}
+                  fallbackProjects={groupIconFallbacks(item.projects, item.representative)}
+                  size={20}
+                />
+              }
               selected={props.selectedProjectKey === item.key}
               isFirst={searching && index === 0}
               isLast={index === matches.length - 1}
