@@ -143,6 +143,7 @@ final class TailnetNode {
   }
 
   // Up waits indefinitely for approval. NeedsLogin also occurs briefly during a valid enrollment.
+  // A saved identity keeps trying after the timeout, so it joins once the network is back.
   private func pollLogin(_ node: Int32, hasKey: Bool, began: DispatchTime) {
     queue.asyncAfter(deadline: .now() + 1) { [self] in
       guard handle == node, !getStatus().isRunning else { return }
@@ -156,8 +157,9 @@ final class TailnetNode {
         return publish(.needsKey)
       }
       if DispatchTime.now() >= began + 45 {
-        shutdown()
-        return publish(.error("start"))
+        if hasKey { shutdown() }
+        publish(.error("start"))
+        if hasKey { return }
       }
       pollLogin(node, hasKey: hasKey, began: began)
     }
