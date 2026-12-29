@@ -138,6 +138,7 @@ import {
   useWorkspaceTabsSelector,
 } from "../layout/workspace/WorkspaceTabsContext";
 import { ThreadListFilters } from "./ThreadListFilters";
+import { ThreadProjectFilterSheet } from "./ThreadProjectFilterSheet";
 import { deriveHomeEmptyState } from "./home-empty-state";
 import type { OpenThread } from "./HostPressurePill";
 import { ThreadUndoNotice } from "./ThreadUndoNotice";
@@ -428,6 +429,7 @@ export function HomeScreen(props: HomeScreenProps) {
     return map;
   })();
 
+  const [projectFilterOpen, setProjectFilterOpen] = useState(false);
   const projectScopeKey = props.selectedProjectKey;
   // An archived project's filter reads as all projects, matching the filter menu.
   const scopedProjectGroup = findHomeProjectScope(
@@ -1057,17 +1059,8 @@ export function HomeScreen(props: HomeScreenProps) {
         <ThreadListFilters
           gutter={sidebarSurface ? 8 : 0}
           environments={props.environments}
-          projects={pickableProjectGroups(
-            sortHomeProjectScopes({
-              scopes: projectScopes,
-              threads: props.threads,
-              pendingTasks: [],
-              projectSortOrder: "updated_at",
-            }),
-          ).map((scope) => ({
-            key: scope.key,
-            label: scope.title,
-          }))}
+          selectedProjectLabel={scopedProjectGroup?.title}
+          onOpenProjects={() => setProjectFilterOpen(true)}
           selectedEnvironmentId={props.selectedEnvironmentId}
           selectedProjectKey={props.selectedProjectKey}
           onEnvironmentChange={props.onEnvironmentChange}
@@ -1226,6 +1219,21 @@ export function HomeScreen(props: HomeScreenProps) {
           {recentSearchesOverlay}
         </View>
       </ScreenContent>
+      {projectFilterOpen ? (
+        <ThreadProjectFilterSheet
+          scopes={pickableProjectGroups(
+            sortHomeProjectScopes({
+              scopes: projectScopes,
+              threads: props.threads,
+              pendingTasks: [],
+              projectSortOrder: "updated_at",
+            }),
+          )}
+          selectedProjectKey={scopedProjectGroup?.key ?? null}
+          onSelect={props.onProjectChange}
+          onClose={() => setProjectFilterOpen(false)}
+        />
+      ) : null}
       {bottomNotice}
     </View>
   );
