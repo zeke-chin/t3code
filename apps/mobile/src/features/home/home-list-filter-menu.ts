@@ -53,6 +53,7 @@ export function buildHomeListFilterMenuItems(
     readonly selectedProjectKey: string | null;
     readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
     readonly onProjectChange: (projectKey: string | null) => void;
+    readonly onSearchProjects?: () => void;
     readonly onSelectThreads?: () => void;
   },
   resolve: MessageResolver = mSource,
@@ -89,7 +90,14 @@ export function buildHomeListFilterMenuItems(
     },
   ];
 
-  if (props.projects.length > 0) {
+  if (props.projects.length > 0 && props.onSearchProjects) {
+    items.push({
+      id: "project",
+      title: resolve(msg("Search projects")),
+      icon: "magnifyingglass",
+      onPress: props.onSearchProjects,
+    });
+  } else if (props.projects.length > 0) {
     items.push({
       id: "project",
       title: resolve(msg({ context: "filter menu heading" })`Project`),

@@ -846,6 +846,51 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     },
   );
 
+  it.effect("retries only the local forwarder that came back during route cooldown", () => {
+    const origin = "http://127.0.0.1:43773";
+    const relay = "https://relay-forward.example.test";
+    const box = Story.Host.define("env-local-forward", {
+      label: "Local forward",
+      httpBaseUrl: origin,
+      aliasOrigins: [relay],
+    });
+    return Story.make({
+      name: "local-forward-restarts",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [box],
+    })(
+      Story.Relay.linkHost(box, { httpBaseUrl: relay }),
+      Connection.setEndpoint(box, { origin, httpSilent: true }),
+      Story.Client.registerBearer(box, { httpBaseUrl: origin, connectionId: "bearer:forward" }),
+      Story.Client.registerRelay(box),
+      Story.advance("600 millis"),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      Connection.expectState(box, { prepared: { httpBaseUrl: relay } }),
+      Connection.setEndpoint(box, { origin, httpSilent: false }),
+      Story.Network.wakeup({ _tag: "loopback-ready", origin }),
+      Story.advance("1 second"),
+      Story.Client.awaitConnected(box, { minGeneration: 2 }),
+      Connection.expectState(box, { prepared: { httpBaseUrl: origin } }),
+
+      // Closing just after an upgrade looks like a flapping connection.
+      Connection.setEndpoint(box, { origin, httpSilent: true }),
+      Story.Host.dropSockets(box, { origin }),
+      Story.Client.awaitPhase(box, "backoff"),
+      Story.advance("2 seconds"),
+      Story.Client.awaitConnected(box, { minGeneration: 3 }),
+      Connection.expectState(box, { prepared: { httpBaseUrl: relay } }),
+      Connection.setEndpoint(box, { origin, httpSilent: false }),
+      Story.Network.wakeup({ _tag: "loopback-ready", origin: "http://127.0.0.1:8888" }),
+      Story.Network.wakeup("network-changed"),
+      Story.advance("1 second"),
+      Connection.expectState(box, { prepared: { httpBaseUrl: relay } }),
+      Story.Network.wakeup({ _tag: "loopback-ready", origin }),
+      Story.advance("1 second"),
+      Story.Client.awaitConnected(box, { minGeneration: 4 }),
+      Connection.expectState(box, { prepared: { httpBaseUrl: origin } }),
+    );
+  });
+
   it.effect(
     "keeps the relay session until a better LAN has connected, and reconnects over the last route",
     () => {

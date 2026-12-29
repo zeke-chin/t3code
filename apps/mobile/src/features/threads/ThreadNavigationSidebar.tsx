@@ -76,6 +76,7 @@ import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge";
 import { useThreadJumpShortcuts } from "../keyboard/threadKeyboardShortcuts";
 import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import { useThreadListSearchMatches } from "./useThreadListSearchMatches";
+import { ThreadProjectFilterSheet } from "../home/ThreadProjectFilterSheet";
 import { useHomeListOptions } from "../home/home-list-options";
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import {
@@ -256,17 +257,15 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       ),
     [projects, options.selectedEnvironmentId, options.projectGroupingMode, messages],
   );
-  const projectFilterOptions = pickableProjectGroups(
+  const [projectFilterOpen, setProjectFilterOpen] = useState(false);
+  const projectFilterScopes = pickableProjectGroups(
     sortHomeProjectScopes({
       scopes: projectScopes,
       threads,
       pendingTasks: [],
       projectSortOrder: "updated_at",
     }),
-  ).map((scope) => ({
-    key: scope.key,
-    label: scope.title,
-  }));
+  );
   const projectIconFallbacksByKey = useMemo(
     () => homeProjectIconFallbacksByKey(projectScopes),
     [projectScopes],
@@ -819,7 +818,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         items: buildHomeListFilterMenuItems(
           {
             environments,
-            projects: projectFilterOptions,
+            projects: projectFilterScopes.map((scope) => ({ key: scope.key, label: scope.title })),
+            ...(Platform.OS === "ios"
+              ? { onSearchProjects: () => setProjectFilterOpen(true) }
+              : {}),
             selectedEnvironmentId: options.selectedEnvironmentId,
             selectedProjectKey,
             onEnvironmentChange: setSelectedEnvironmentId,
@@ -896,6 +898,14 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     return (
       <>
         {header}
+        {projectFilterOpen ? (
+          <ThreadProjectFilterSheet
+            scopes={projectFilterScopes}
+            selectedProjectKey={selectedProjectKey}
+            onSelect={setSelectedProjectKey}
+            onClose={() => setProjectFilterOpen(false)}
+          />
+        ) : null}
         <View ref={bindContainer} className="flex-1">
           <SwipeableScrollGateProvider enabled={swipeEnabled}>
             <GestureDetector gesture={sidebarScrollGesture}>

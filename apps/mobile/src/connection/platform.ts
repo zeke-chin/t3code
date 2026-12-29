@@ -18,12 +18,14 @@ import Constants from "expo-constants";
 import * as Network from "expo-network";
 import { AppState } from "react-native";
 
+import { tailnet } from "../native/tailnet";
 import { authClientMetadata } from "../lib/authClientMetadata";
 import * as Runtime from "../lib/runtime";
 import * as MobileStorage from "../persistence/mobile-storage";
 import { appAtomRegistry } from "../state/atom-registry";
 import { mobileApplicationActiveWakeup } from "./app-state-wakeups";
 import { appState } from "./background-activity";
+import { backgroundStatusAtom } from "./background-connection";
 import * as EnvironmentOwnedDataCleanup from "./environment-owned-data-cleanup";
 import { createMobileNetworkState } from "./network-state";
 import * as ConnectionStorage from "./storage";
@@ -52,7 +54,12 @@ const layerWakeups = Wakeups.layer({
                 return;
               }
               if (state === "active") {
-                const wakeup = mobileApplicationActiveWakeup(backgroundedAtMs, Date.now());
+                const now = Date.now();
+                const session = appAtomRegistry.get(backgroundStatusAtom);
+                const keptAlive =
+                  session?.state === "active" &&
+                  (session.expiresAtMs === undefined || session.expiresAtMs > now);
+                const wakeup = mobileApplicationActiveWakeup(backgroundedAtMs, now, keptAlive);
                 if (wakeup !== null) Queue.offerUnsafe(queue, wakeup);
                 backgroundedAtMs = null;
               }
@@ -65,6 +72,19 @@ const layerWakeups = Wakeups.layer({
         Stream.map(() => "credentials-changed" as const),
       ),
       networkPathChanges,
+      // A retry only probes a healthy fallback. A newly reachable path also checks for better routes.
+      Stream.callback<Wakeups.ConnectionWakeup>((queue) =>
+        Effect.acquireRelease(
+          Effect.sync(() =>
+            tailnet?.addListener("status", (status) => {
+              if (status.state === "running" && status.localUrl) {
+                Queue.offerUnsafe(queue, { _tag: "loopback-ready", origin: status.localUrl });
+              }
+            }),
+          ),
+          (subscription) => Effect.sync(() => subscription?.remove()),
+        ).pipe(Effect.asVoid),
+      ),
     ],
     { concurrency: "unbounded" },
   ),

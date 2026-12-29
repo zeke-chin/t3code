@@ -128,7 +128,16 @@ const ThreadProject = Schema.Struct({
 });
 const isThreadProject = Schema.is(ThreadProject);
 
+const TailnetPreferences = Schema.Struct({
+  enabled: Schema.Boolean,
+  hostname: Schema.String,
+  target: Schema.String,
+});
+export type TailnetPreferences = typeof TailnetPreferences.Type;
+const isTailnetPreferences = Schema.is(TailnetPreferences);
+
 export interface Preferences {
+  readonly tailnet?: TailnetPreferences;
   readonly readAloud?: ReadAloudSettings;
   readonly navigationTabOrder?: readonly string[];
   readonly hiddenNavigationTabs?: readonly string[];
@@ -266,6 +275,7 @@ const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
 
 function sanitizePreferences(parsed: Preferences): Preferences {
   const preferences: {
+    tailnet?: TailnetPreferences;
     readAloud?: ReadAloudSettings;
     navigationTabOrder?: readonly string[];
     hiddenNavigationTabs?: readonly string[];
@@ -375,6 +385,10 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.pullRequestMergeMethod = parsed.pullRequestMergeMethod;
   }
 
+  if (isTailnetPreferences(parsed.tailnet)) {
+    const { enabled, hostname, target } = parsed.tailnet;
+    preferences.tailnet = { enabled, hostname, target };
+  }
   if (typeof parsed.liveActivitiesEnabled === "boolean") {
     preferences.liveActivitiesEnabled = parsed.liveActivitiesEnabled;
   }

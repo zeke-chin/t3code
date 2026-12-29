@@ -76,6 +76,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useQuietThreadShell } from "../../state/entities";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { connectionTone } from "../connection/connectionTone";
+import { useTailnetStartupLabel } from "../connection/tailnet";
 import { runtimeConnectionErrorText } from "../connection/environmentStatusText";
 import { useRetryEnvironment } from "../connection/useRetryEnvironment";
 import { useEnvironmentPresentation } from "../../state/presentation";
@@ -1514,14 +1515,17 @@ function ThreadRouteContent(
     connectionRetrying ? routeConnectionError : null,
     RECONNECT_ERROR_DELAY_MS,
   );
-  const connectionStatusLabel = connectionRetryLabel(
-    {
-      connectionError: retryConnectionError,
-      connectionState: routeConnectionState,
-      connectionAwaitingApproval: routeEnvironmentRuntime?.connectionAwaitingApproval === true,
-    },
-    m,
-  );
+  const startupLabel = useTailnetStartupLabel(environmentId);
+  const connectionStatusLabel =
+    startupLabel ??
+    connectionRetryLabel(
+      {
+        connectionError: retryConnectionError,
+        connectionState: routeConnectionState,
+        connectionAwaitingApproval: routeEnvironmentRuntime?.connectionAwaitingApproval === true,
+      },
+      m,
+    );
   const environmentUnconfirmed = useAtomValue(
     environmentId === null ? NO_ENVIRONMENT_ATOM : unconfirmedEnvironmentAtom(environmentId),
   );

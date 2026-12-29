@@ -11,6 +11,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
 
+import { BackgroundConnectionSection } from "./BackgroundConnectionSection";
+import { TailnetSettingsLink } from "./SettingsTailnetRouteScreen";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { CloudEnvironmentRows } from "../connection/CloudEnvironmentRows";
 import { LocalEnvironmentList } from "../connection/LocalEnvironmentList";
@@ -206,6 +208,8 @@ export function SettingsEnvironmentsRouteScreen() {
               }
             : {})}
         />
+        <TailnetSettingsLink />
+        <BackgroundConnectionSection standalone />
         <PullRequestRoutingSettings />
       </ScrollView>
     </SettingsScreen>

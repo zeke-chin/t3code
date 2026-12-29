@@ -10,7 +10,8 @@ export type ConnectionWakeup =
   | "application-active-long"
   | "application-focused"
   | "credentials-changed"
-  | "network-changed";
+  | "network-changed"
+  | { readonly _tag: "loopback-ready"; readonly origin: string };
 
 function isApplicationActiveWakeup(reason: ConnectionWakeup): boolean {
   return (
