@@ -24,6 +24,7 @@ import * as MobileStorage from "../persistence/mobile-storage";
 import { appAtomRegistry } from "../state/atom-registry";
 import { mobileApplicationActiveWakeup } from "./app-state-wakeups";
 import { appState } from "./background-activity";
+import { backgroundStatusAtom } from "./background-connection";
 import * as EnvironmentOwnedDataCleanup from "./environment-owned-data-cleanup";
 import { createMobileNetworkState } from "./network-state";
 import * as ConnectionStorage from "./storage";
@@ -52,7 +53,12 @@ const layerWakeups = Wakeups.layer({
                 return;
               }
               if (state === "active") {
-                const wakeup = mobileApplicationActiveWakeup(backgroundedAtMs, Date.now());
+                const now = Date.now();
+                const session = appAtomRegistry.get(backgroundStatusAtom);
+                const keptAlive =
+                  session?.state === "active" &&
+                  (session.expiresAtMs === undefined || session.expiresAtMs > now);
+                const wakeup = mobileApplicationActiveWakeup(backgroundedAtMs, now, keptAlive);
                 if (wakeup !== null) Queue.offerUnsafe(queue, wakeup);
                 backgroundedAtMs = null;
               }

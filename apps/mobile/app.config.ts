@@ -241,6 +241,18 @@ const config: ExpoConfig = {
   slug: "t3-code",
   platforms: ["ios", "android"],
   scheme: variant.scheme,
+  ...(isIosPersonalTeamBuild
+    ? {
+        locales: {
+          "zh-Hans": {
+            ios: {
+              NSLocationWhenInUseUsageDescription:
+                "T3 Code 使用低精度定位在后台保持连接，不会记录或上传你的位置信息。",
+            },
+          },
+        },
+      }
+    : {}),
   version: repoEnv.T3CODE_MOBILE_VERSION ?? "2.6.3",
   runtimeVersion: {
     // Skip costly fingerprinting on dev launches; preview and production OTAs require matching native projects.
@@ -286,7 +298,14 @@ const config: ExpoConfig = {
       NSPhotoLibraryAddUsageDescription:
         "Allow T3 Code to save images and videos to your photo library.",
       // System picture in picture needs background audio to start and survive outside the app.
-      UIBackgroundModes: ["audio"],
+      UIBackgroundModes: isIosPersonalTeamBuild ? ["audio", "location"] : ["audio"],
+      ...(isIosPersonalTeamBuild
+        ? {
+            NSLocationDefaultAccuracyReduced: true,
+            NSLocationWhenInUseUsageDescription:
+              "T3 Code uses approximate location to keep your connections active in the background. Your location is never saved or uploaded.",
+          }
+        : {}),
       ITSAppUsesNonExemptEncryption: false,
       // Capture builds disable multitasking because iPadOS otherwise ignores orientation requests.
       ...(process.env.T3_SHOWCASE_CAPTURE_BUILD === "1"

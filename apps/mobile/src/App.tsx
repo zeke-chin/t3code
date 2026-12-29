@@ -1,3 +1,4 @@
+import { installBackgroundConnection } from "./connection/background-connection";
 import { installPermissionUpdateNotice } from "./features/connection/permissionUpdateNotice";
 import { installComposerAttachmentUploads } from "./state/composer-attachment-uploads";
 import { installThreadOutboxDelivery } from "./state/threadOutboxDelivery";
@@ -293,6 +294,7 @@ const appServiceDisposers = [
     move: (from, to) => moveComposerDraftContent(scopedThreadKey(from), scopedThreadKey(to)),
   }),
   installAppearanceRuntime(),
+  installBackgroundConnection(environmentCatalog.catalogValueAtom),
   installAgentThreadRowLayout(),
   installSubscriptionUsageRefresh(),
   installPermissionUpdateNotice(),
