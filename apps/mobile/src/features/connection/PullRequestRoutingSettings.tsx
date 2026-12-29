@@ -15,6 +15,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { environmentCatalog } from "../../connection/catalog";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { isTailnetRoute, tailnetPreferencesAtom } from "./tailnet";
 import { SettingsSection } from "../settings/components/SettingsSection";
 
 const options: ReadonlyArray<{
@@ -44,6 +45,7 @@ const options: ReadonlyArray<{
 export function PullRequestRoutingSettings() {
   const gt = useGT();
   const m = useMessages();
+  const tailnetTarget = useAtomValue(tailnetPreferencesAtom)?.target;
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const permissions = useAtomValue(environmentCatalog.pullRequestRoutingPermissionsValueAtom);
   const update = useAtomCommand(environmentCatalog.setPullRequestRoutingPermission);
@@ -56,6 +58,7 @@ export function PullRequestRoutingSettings() {
       <SettingsSection title={gt`Pull request routing`}>
         {[...catalog.entries.values()].map((entry) => {
           const environmentId = entry.target.environmentId;
+          const address = connectionCatalogDisplayUrl(entry);
           const selected = pullRequestRoutingPermissionFor(entry, permissions);
           const disabled =
             !catalog.isReady || saving || pullRequestRoutingConnectionKey(entry) === null;
@@ -73,7 +76,9 @@ export function PullRequestRoutingSettings() {
                     {entry.target.label}
                   </Text>
                   <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-                    {connectionCatalogDisplayUrl(entry) ?? "T3 Connect"}
+                    {isTailnetRoute(address) && tailnetTarget
+                      ? tailnetTarget
+                      : (address ?? "T3 Connect")}
                   </Text>
                 </View>
                 <Text className="text-sm text-foreground-muted">

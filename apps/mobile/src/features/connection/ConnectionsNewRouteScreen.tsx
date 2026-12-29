@@ -1,8 +1,13 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useMessages, T, useGT } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
+import * as Clipboard from "expo-clipboard";
+import { ListActionRow } from "../../components/ui/ListActionRow";
+import { ListInputRow } from "../../components/ui/ListInputRow";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { ListRow } from "../../components/ui/ListRow";
 import * as Dialog from "../../components/ui/Dialog";
+import { useBarOverlap } from "../../components/ui/useBarInset";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useAuth } from "@clerk/expo";
 import { CameraView, useCameraPermissions } from "expo-camera";
@@ -22,10 +27,24 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { cn } from "../../lib/cn";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { tailnet } from "../../native/tailnet";
+import {
+  prepareTailnetRoute,
+  releaseUnpairedRoute,
+  tailnetMessage,
+  tailnetPreferencesAtom,
+  tailnetStatusAtom,
+} from "./tailnet";
+import { SettingsSection } from "../settings/components/SettingsSection";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { AppText as Text, AppTextInput, type AppTextInputProps } from "../../components/ui/AppText";
 import { FrostedCutout } from "../../components/ui/FrostedCutout";
-import { buildPairingUrl, extractPairingUrlFromQrPayload, parsePairingUrl } from "./pairing";
+import {
+  buildPairingUrl,
+  extractPairingUrlFromQrPayload,
+  parsePairingUrl,
+  tailnetPairingTarget,
+} from "./pairing";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
@@ -37,7 +56,7 @@ import {
 } from "./devAutoConnect";
 import { linkedEnvironmentPrefillAtom } from "./linkedEnvironmentPrefill";
 import { splitEnvironmentSections } from "./environmentSections";
-import { leaveSettingsPage } from "../settings/settings-navigation";
+import { leaveSettingsPage, openSettings } from "../settings/settings-navigation";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
 import { openAccount } from "../layout/account-presentation";
 
@@ -58,11 +77,16 @@ export function ConnectionsNewRouteScreen({
   const routePairingUrl = pairingLinksAllowed() ? (params.pairingUrl?.trim() ?? "") : "";
   const known = useAtomValue(linkedEnvironmentPrefillAtom);
   const linked = known !== null && known.environmentId === params.linked ? known : null;
-  const Form = hasCloudPublicConfig() && params.mode !== "direct" ? CloudPairingForm : PairingForm;
+  const viaTailnet = tailnet !== null && params.mode === "tailnet";
+  const Form =
+    hasCloudPublicConfig() && params.mode !== "direct" && !viaTailnet
+      ? CloudPairingForm
+      : PairingForm;
   // A new prefill link replaces whatever the form held.
   return (
     <Form
-      key={`${routePairingUrl}:${linked?.environmentId ?? ""}`}
+      key={`${routePairingUrl}:${linked?.environmentId ?? ""}:${viaTailnet}`}
+      viaTailnet={viaTailnet}
       routePairingUrl={routePairingUrl}
       routeFor={params.routeFor ?? linked?.environmentId}
       linked={linked}
@@ -71,6 +95,7 @@ export function ConnectionsNewRouteScreen({
 }
 
 type PairingFormProps = {
+  readonly viaTailnet: boolean;
   readonly routePairingUrl: string;
   readonly routeFor: EnvironmentId | undefined;
   readonly linked: { readonly label: string; readonly host: string | null } | null;
@@ -87,6 +112,7 @@ function CloudPairingForm(props: PairingFormProps) {
 }
 
 function PairingForm({
+  viaTailnet: initialTailnet,
   routePairingUrl,
   routeFor,
   linked,
@@ -98,9 +124,31 @@ function PairingForm({
     useRemoteConnections();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
+  const barOverlap = useBarOverlap();
   const [initialPairing] = useState(() => parsePairingUrl(routePairingUrl || connectionPairingUrl));
-  const [hostInput, setHostInput] = useState(linked?.host ?? initialPairing.host);
-  const [codeInput, setCodeInput] = useState(initialPairing.code);
+  const status = useAtomValue(tailnetStatusAtom);
+  const saved = useAtomValue(tailnetPreferencesAtom);
+  const chooseRoute = tailnet !== null && !linked && !routePairingUrl;
+  const [method, setMethod] = useState<"direct" | "tailnet">(initialTailnet ? "tailnet" : "direct");
+  const viaTailnet = chooseRoute && method === "tailnet";
+  const [authKey, setAuthKey] = useState("");
+  const needsKey =
+    viaTailnet && (status.state === "needsKey" || (status.state === "off" && !saved));
+  const [hostInput, setHostInput] = useState(
+    linked?.host ?? (chooseRoute ? "" : initialPairing.host),
+  );
+  const [codeInput, setCodeInput] = useState(chooseRoute ? "" : initialPairing.code);
+  const [manual, setManual] = useState(!chooseRoute);
+  const [scanned, setScanned] = useState(false);
+  const target = viaTailnet ? tailnetPairingTarget(hostInput) : null;
+  const targetError =
+    !viaTailnet || !hostInput.trim()
+      ? null
+      : !target
+        ? gt`Choose Tailscale IP on your Mac and scan again, or switch to Direct.`
+        : target.endsWith(":22")
+          ? gt`Port 22 is usually SSH. Use the T3 Code port shown on your Mac, usually 3773.`
+          : null;
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   // The user's own edit or submit dismisses the dev auto-connect report.
@@ -111,7 +159,7 @@ function PairingForm({
     ownAttempt,
   );
   const connecting = isSubmitting || autoConnect.connecting;
-  const pairingConnectionError = submitError ?? autoConnect.error;
+  const pairingConnectionError = targetError ?? submitError ?? autoConnect.error;
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const screenFocused = useIsFocused();
   const mountedRef = useRef(true);
@@ -124,14 +172,25 @@ function PairingForm({
   }, []);
   const [scannerLocked, setScannerLocked] = useState(false);
   const showSignIn = account === "signed-out" || account === "loading";
-  const signInFirst = showSignIn && !routeFor && !routePairingUrl;
+  const signInFirst = !viaTailnet && showSignIn && !routeFor && !routePairingUrl;
   // Wait for a tap when sign-in comes first, and park the camera after a good scan.
   const [scannerPaused, setScannerPaused] = useState(signInFirst);
-  const cameraActive = cameraPermission?.granted === true && screenFocused && !scannerPaused;
+  const cameraActive =
+    cameraPermission?.granted === true && screenFocused && !scannerPaused && !connecting;
 
   const headerIconColor = useUniwindTheme()["--color-icon"];
 
-  const connectDisabled = connecting || hostInput.trim().length === 0;
+  const connectDisabled =
+    connecting ||
+    !hostInput.trim() ||
+    (chooseRoute && !manual && !scanned) ||
+    (viaTailnet &&
+      (!target ||
+        !!targetError ||
+        !codeInput.trim() ||
+        (needsKey && !authKey.trim()) ||
+        status.state === "starting" ||
+        status.state === "needsApproval"));
 
   const clearError = () => {
     setSubmitError(null);
@@ -139,7 +198,7 @@ function PairingForm({
   };
 
   const handleHostChange = (value: string) => {
-    const pairing = parsePairingUrl(value);
+    const pairing = parsePairingUrl(value.trim() ? extractPairingUrlFromQrPayload(value) : "");
     if (pairing.code) {
       setHostInput(pairing.host);
       setCodeInput(pairing.code);
@@ -150,6 +209,15 @@ function PairingForm({
   };
 
   const handleCodeChange = (value: string) => {
+    if (chooseRoute && value.includes("://")) {
+      const pairing = parsePairingUrl(extractPairingUrlFromQrPayload(value));
+      if (pairing.code) {
+        setHostInput(pairing.host);
+        setCodeInput(pairing.code);
+        clearError();
+        return;
+      }
+    }
     setCodeInput(value);
     clearError();
   };
@@ -157,7 +225,13 @@ function PairingForm({
   const handleScanPress = async () => {
     const permission = await requestCameraPermission();
     if (permission.granted) {
+      if (scanned && !manual) {
+        setHostInput("");
+        setCodeInput("");
+      }
+      setScanned(false);
       setScannerPaused(false);
+      clearError();
       return;
     }
     if (permission.canAskAgain) return;
@@ -171,20 +245,28 @@ function PairingForm({
     );
   };
 
-  const handleQrScan = ({ data }: { readonly data: string }) => {
-    if (scannerLocked) {
+  const applyPairingLink = (data: string) => {
+    const url = extractPairingUrlFromQrPayload(data);
+    const { host, code } = parsePairingUrl(url);
+    if (chooseRoute && (!code || !host || !/^https?:\/\//i.test(host))) {
+      setScannerPaused(true);
+      setSubmitError(gt`Use the pairing link from Sharing & access on your Mac.`);
       return;
     }
+    setHostInput(host);
+    setCodeInput(code);
+    setScanned(true);
+    setManual(!chooseRoute);
+    setScannerPaused(true);
+    clearError();
+    if (!chooseRoute) onChangeConnectionPairingUrl(url);
+  };
 
+  const handleQrScan = ({ data }: { readonly data: string }) => {
+    if (scannerLocked || scannerPaused || connecting) return;
     setScannerLocked(true);
-
     try {
-      const pairingUrl = extractPairingUrlFromQrPayload(data);
-      const { host, code } = parsePairingUrl(pairingUrl);
-      setHostInput(host);
-      setCodeInput(code);
-      onChangeConnectionPairingUrl(pairingUrl);
-      setScannerPaused(true);
+      applyPairingLink(data);
       setScannerLocked(false);
     } catch (error) {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
@@ -200,16 +282,49 @@ function PairingForm({
     }
   };
 
+  const pastePairingLink = async () => {
+    try {
+      applyPairingLink(await Clipboard.getStringAsync());
+    } catch {
+      setSubmitError(gt`Use the pairing link from Sharing & access on your Mac.`);
+    }
+  };
+
   const handleSubmit = async () => {
-    const pairingUrl = buildPairingUrl(hostInput, codeInput);
+    if (connectDisabled) return;
     setOwnAttempt(true);
     setSubmitError(null);
     setIsSubmitting(true);
-    onChangeConnectionPairingUrl(pairingUrl);
+    let host = hostInput;
+    if (viaTailnet && target) {
+      setAuthKey("");
+      const result = await prepareTailnetRoute(target, authKey);
+      if (
+        !mountedRef.current ||
+        !navigation.isFocused() ||
+        result.state !== "running" ||
+        !result.localUrl
+      ) {
+        void releaseUnpairedRoute(target);
+        if (mountedRef.current) {
+          setIsSubmitting(false);
+          setSubmitError(m(tailnetMessage(result)));
+        }
+        return;
+      }
+      host = result.localUrl;
+    }
+    const pairingUrl = buildPairingUrl(host, codeInput);
+    if (!viaTailnet) onChangeConnectionPairingUrl(pairingUrl);
     const outcome = await onConnectPress(pairingUrl, routeFor);
+    if (!outcome.ok && target) void releaseUnpairedRoute(target);
     if (!mountedRef.current) return;
     setIsSubmitting(false);
-    setSubmitError(outcome.error);
+    setSubmitError(
+      viaTailnet && outcome.error?.includes("/.well-known/t3/environment")
+        ? gt`Check the T3 Code port on your Mac and scan its Tailscale IP pairing link again.`
+        : outcome.error,
+    );
     if (!navigation.isFocused()) return;
     void Haptics.notificationAsync(
       outcome.ok
@@ -220,6 +335,8 @@ function PairingForm({
       // Replacing with Home would nest it inside any sheet below; return to the opener.
       if (!navigation.canGoBack()) {
         navigation.dispatch(StackActions.replace("Home"));
+      } else if (initialTailnet) {
+        openSettings(navigation, "SettingsEnvironments");
       } else {
         // Added from the Settings list, the new environment shows on Environments.
         leaveSettingsPage(navigation, workspaceHasColumns(), "SettingsEnvironments");
@@ -262,72 +379,157 @@ function PairingForm({
     >
       <ScrollView
         nestedScrollEnabled
-        contentInsetAdjustmentBehavior="automatic"
+        contentInsetAdjustmentBehavior={chooseRoute ? "never" : "automatic"}
         automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         className="flex-1"
         contentContainerStyle={{
           paddingHorizontal: 16,
-          paddingTop: signInFirst ? 16 : 4,
+          paddingTop: chooseRoute ? barOverlap + 12 : signInFirst ? 16 : 4,
           paddingBottom: Math.max(insets.bottom, 18) + 18,
         }}
       >
         <View collapsable={false} className="gap-6.5">
-          {signInFirst ? signIn : null}
-          <PairingScanCard
-            compact={signInFirst}
-            cameraActive={cameraActive}
-            onScan={handleQrScan}
-            onScanPress={() => void handleScanPress()}
-          />
-
-          <View collapsable={false} className="gap-2">
-            <Text className="px-4 text-sm font-t3-medium text-foreground-muted">
-              {gt`Or enter the address and code`}
-            </Text>
-            <View
-              collapsable={false}
-              className={cn(
-                "overflow-hidden rounded-[26px] border-continuous border bg-grouped-card",
-                pairingConnectionError ? "border-danger-foreground" : "border-transparent",
-              )}
-            >
-              <PairingInputRow
-                label={gt`Address`}
-                keyboardType="url"
-                placeholder="192.168.1.100:3773"
-                value={hostInput}
-                onChangeText={handleHostChange}
-              />
-              <View className="ml-4 border-t border-border-subtle" />
-              <PairingInputRow
-                label={gt({ context: "pairing code field" })`Code`}
-                placeholder={gt`Pairing code`}
-                returnKeyType="go"
-                value={codeInput}
-                onChangeText={handleCodeChange}
-                onSubmitEditing={() => {
-                  if (!connectDisabled) void handleSubmit();
+          {chooseRoute ? (
+            <View pointerEvents={connecting ? "none" : "auto"}>
+              <SegmentedControl
+                options={[
+                  { value: "direct", label: gt`Direct` },
+                  { value: "tailnet", label: gt`Built-in Tailscale` },
+                ]}
+                selected={method}
+                onSelect={(next) => {
+                  if (connecting) return;
+                  setMethod(next);
+                  setAuthKey("");
+                  clearError();
                 }}
               />
             </View>
-            <Text
-              accessibilityLiveRegion="polite"
-              className={cn(
-                "px-4 text-sm leading-normal",
-                pairingConnectionError ? "text-danger-foreground" : "text-foreground-muted",
-              )}
-            >
-              {pairingConnectionError ??
-                (linked
-                  ? gt`Create a pairing code on ${{ environment: linked.label }}, in its Settings → Sharing & access or with \`t3 auth pairing create\`, and enter it here.`
-                  : gt`For machines on your local network or tailnet. The machine keeps its own provider credentials.`)}
-            </Text>
-          </View>
+          ) : null}
+          {signInFirst ? signIn : null}
+          {chooseRoute && scanned && !manual ? (
+            <SettingsSection separated problem={pairingConnectionError ?? undefined}>
+              <ListRow
+                label={target ?? hostInput}
+                icon="desktopcomputer"
+                description={gt`Pairing link`}
+                disabled={connecting}
+                onPress={() => setManual(true)}
+              />
+              <ListActionRow
+                icon="qrcode.viewfinder"
+                label={gt`Scan again`}
+                disabled={connecting}
+                onPress={() => void handleScanPress()}
+              />
+            </SettingsSection>
+          ) : (
+            <PairingScanCard
+              compact={signInFirst || (chooseRoute && manual)}
+              viaTailnet={viaTailnet}
+              cameraActive={cameraActive}
+              onScan={handleQrScan}
+              onScanPress={() => void handleScanPress()}
+            />
+          )}
 
-          {account === "signed-in" ? <T3ConnectSection /> : null}
-          {!signInFirst ? signIn : null}
+          {chooseRoute && !scanned && !manual ? (
+            <SettingsSection separated problem={pairingConnectionError ?? undefined}>
+              <ListActionRow
+                label={gt`Paste pairing link`}
+                icon="doc.on.doc"
+                disabled={connecting}
+                onPress={() => void pastePairingLink()}
+              />
+              <ListActionRow
+                label={gt`Enter manually`}
+                icon="keyboard"
+                disabled={connecting}
+                onPress={() => {
+                  setScannerPaused(true);
+                  setManual(true);
+                  if (viaTailnet && !hostInput && status.state === "running" && status.target) {
+                    setHostInput(status.target);
+                  }
+                  clearError();
+                }}
+              />
+            </SettingsSection>
+          ) : null}
+
+          {manual ? (
+            <View collapsable={false} className="gap-2">
+              <Text className="px-4 text-sm font-t3-medium text-foreground-muted">
+                {viaTailnet ? gt`Built-in Tailscale` : gt`Or enter the address and code`}
+              </Text>
+              <View
+                collapsable={false}
+                className={cn(
+                  "overflow-hidden rounded-[26px] border-continuous border bg-grouped-card",
+                  pairingConnectionError ? "border-danger-foreground" : "border-transparent",
+                )}
+              >
+                <PairingInputRow
+                  label={gt`Address`}
+                  keyboardType="url"
+                  editable={!connecting}
+                  placeholder={viaTailnet ? "100.90.80.70:3773" : "192.168.1.100:3773"}
+                  value={hostInput}
+                  onChangeText={handleHostChange}
+                />
+                <View className="ml-4 border-t border-border-subtle" />
+                <PairingInputRow
+                  label={gt({ context: "pairing code field" })`Code`}
+                  placeholder={gt`Pairing code`}
+                  editable={!connecting}
+                  returnKeyType="go"
+                  value={codeInput}
+                  onChangeText={handleCodeChange}
+                  onSubmitEditing={() => {
+                    if (!connectDisabled) void handleSubmit();
+                  }}
+                />
+              </View>
+              <Text
+                accessibilityLiveRegion="polite"
+                className={cn(
+                  "px-4 text-sm leading-normal",
+                  pairingConnectionError ? "text-danger-foreground" : "text-foreground-muted",
+                )}
+              >
+                {pairingConnectionError ??
+                  (viaTailnet
+                    ? gt`Enter your Mac’s Tailscale IP and T3 Code port. The default port is 3773.`
+                    : linked
+                      ? gt`Create a pairing code on ${{ environment: linked.label }}, in its Settings → Sharing & access or with \`t3 auth pairing create\`, and enter it here.`
+                      : gt`For machines on your local network or tailnet. The machine keeps its own provider credentials.`)}
+              </Text>
+            </View>
+          ) : null}
+
+          {needsKey ? (
+            <SettingsSection
+              footer={gt`The auth key joins this device to your tailnet. You only need it once.`}
+            >
+              <ListInputRow
+                label={gt`Auth key`}
+                secret
+                placeholder="tskey-auth-…"
+                value={authKey}
+                disabled={connecting}
+                saving={connecting}
+                onChangeText={setAuthKey}
+                onSubmit={() => void handleSubmit()}
+              />
+            </SettingsSection>
+          ) : viaTailnet && (status.state === "needsApproval" || status.state === "starting") ? (
+            <Text className="px-4 text-sm text-foreground-muted">{m(tailnetMessage(status))}</Text>
+          ) : null}
+
+          {!viaTailnet && account === "signed-in" ? <T3ConnectSection /> : null}
+          {!viaTailnet && !signInFirst ? signIn : null}
         </View>
       </ScrollView>
     </SettingsScreen>
@@ -341,13 +543,16 @@ const SCAN_RETICLE_RADIUS = 28;
 
 function PairingScanCard(props: {
   readonly compact: boolean;
+  readonly viaTailnet: boolean;
   readonly cameraActive: boolean;
   readonly onScan: (result: { readonly data: string }) => void;
   readonly onScanPress: () => void;
 }) {
   const gt = useGT();
   const light = useAppearancePreferences().themeAppearance === "light";
-  const hint = gt`On desktop, open Sharing & access or run ${{ command: "t3 pair" }}.`;
+  const hint = props.viaTailnet
+    ? gt`On your Mac, select Tailscale IP and scan the pairing QR code.`
+    : gt`On desktop, open Sharing & access or run ${{ command: "t3 pair" }}.`;
   if (props.compact && !props.cameraActive) {
     return (
       <View className="overflow-hidden rounded-[26px] border-continuous">

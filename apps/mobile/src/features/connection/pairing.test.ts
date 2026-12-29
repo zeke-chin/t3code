@@ -1,7 +1,12 @@
 import { resolveRemotePairingTarget } from "@t3tools/shared/remote";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildPairingUrl, extractPairingUrlFromQrPayload, parsePairingUrl } from "./pairing";
+import {
+  buildPairingUrl,
+  extractPairingUrlFromQrPayload,
+  parsePairingUrl,
+  tailnetPairingTarget,
+} from "./pairing";
 
 describe("buildPairingUrl", () => {
   it("uses HTTP for a schemeless IP address", () => {
@@ -54,5 +59,25 @@ describe("parsePairingUrl", () => {
       host: "https://desktop.tailnet.ts.net",
       code: "pairing-token",
     });
+  });
+});
+
+describe("tailnetPairingTarget", () => {
+  it("preserves the pairing link's port and defaults only a bare IP to T3's port", () => {
+    expect(tailnetPairingTarget("100.64.0.1")).toBe("100.64.0.1:3773");
+    expect(tailnetPairingTarget("http://100.127.255.254:4900")).toBe("100.127.255.254:4900");
+    expect(tailnetPairingTarget("http://100.100.1.2")).toBe("100.100.1.2:80");
+  });
+  it.each([
+    "",
+    "127.0.0.1:43773",
+    "100.128.0.1:3773",
+    "100.63.0.1:3773",
+    "https://100.64.1.2:443",
+    "100.64.1.2:0",
+    "http://other@100.64.1.2:3773",
+    "https://node.ts.net",
+  ])("does not forward to %s", (input) => {
+    expect(tailnetPairingTarget(input)).toBeNull();
   });
 });

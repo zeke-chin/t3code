@@ -9,6 +9,10 @@ const { Children, harness } = vi.hoisted(() => ({
     // The app-wide error slot other features (composer sends, branch refreshes) write to.
     pendingConnectionError: null as string | null,
     connectPress: vi.fn(),
+    prepareTailnet: vi.fn(),
+    clipboard: vi.fn(),
+    scan: undefined as ((input: { data: string }) => void) | undefined,
+    embedded: false,
     isFocused: true,
     navigation: {
       canGoBack: () => true,
@@ -42,11 +46,53 @@ vi.mock("@react-navigation/native", () => ({
   useNavigation: () => harness.navigation,
   useRoute: () => ({ name: "ConnectionsNew" }),
 }));
-vi.mock("@effect/atom-react", () => ({ useAtomValue: () => null }));
+vi.mock("@effect/atom-react", () => ({
+  useAtomValue: (atom: unknown) =>
+    atom === "status" ? { state: "running", ip: "100.80.0.1" } : null,
+}));
+vi.mock("expo-clipboard", () => ({ getStringAsync: harness.clipboard }));
+vi.mock("../../native/tailnet", () => ({
+  get tailnet() {
+    return harness.embedded ? {} : null;
+  },
+}));
+vi.mock("./tailnet", () => ({
+  tailnetStatusAtom: "status",
+  tailnetPreferencesAtom: "saved",
+  prepareTailnetRoute: harness.prepareTailnet,
+  releaseUnpairedRoute: vi.fn(),
+  tailnetMessage: () => "Test error",
+}));
+vi.mock("../../components/ui/useBarInset", () => ({ useBarOverlap: () => 0 }));
+vi.mock("../../components/ui/SegmentedControl", () => ({
+  SegmentedControl: ({
+    options,
+    onSelect,
+  }: {
+    options: { label: string; value: string }[];
+    onSelect: (v: string) => void;
+  }) => (
+    <>
+      {options.map((o) => (
+        <button key={o.value} aria-label={o.label} onClick={() => onSelect(o.value)} />
+      ))}
+    </>
+  ),
+}));
+vi.mock("../../components/ui/ListActionRow", () => ({
+  ListActionRow: ({ label, onPress }: { label: string; onPress: () => void }) => (
+    <button aria-label={label} onClick={onPress} />
+  ),
+}));
+vi.mock("../../components/ui/ListInputRow", () => ({ ListInputRow: () => null }));
+vi.mock("../settings/components/SettingsSection", () => ({ SettingsSection: Children }));
 vi.mock("@clerk/expo", () => ({ useAuth: () => ({ isLoaded: false, isSignedIn: false }) }));
 vi.mock("expo-camera", () => ({
-  CameraView: () => null,
-  useCameraPermissions: () => [null, vi.fn()],
+  CameraView: ({ onBarcodeScanned }: { onBarcodeScanned: typeof harness.scan }) => {
+    harness.scan = onBarcodeScanned;
+    return null;
+  },
+  useCameraPermissions: () => [{ granted: true }, async () => ({ granted: true })],
 }));
 vi.mock("expo-haptics", () => ({
   notificationAsync: harness.haptics,
@@ -166,5 +212,54 @@ it("splits a pasted pairing link and preserves the code during address edits", (
     }
   } finally {
     act(() => root.unmount());
+  }
+});
+
+it("takes the Tailscale address and code from one scan, and only redeems it on the ready local route", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.stubGlobal("__DEV__", false);
+  harness.embedded = true;
+  harness.connectPress.mockResolvedValue({ ok: true, error: null });
+  harness.prepareTailnet.mockResolvedValue({
+    state: "running",
+    localUrl: "http://127.0.0.1:43773",
+  });
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const button = (name: string) =>
+    container.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
+  try {
+    act(() => root.render(<ConnectionsNewRouteScreen route={{ params: undefined }} />));
+    act(() => button("Built-in Tailscale").click());
+    act(() => harness.scan!({ data: "http://100.80.0.2:22/pair#token=wrong-port" }));
+    expect(button("submit").disabled).toBe(true);
+    await act(async () => button("Scan again").click());
+    act(() =>
+      harness.scan!({
+        data: "t3code://pair?pairingUrl=http%3A%2F%2F100.80.0.2%3A4871%2Fpair%23token%3Done-time",
+      }),
+    );
+    expect(container.querySelector("input")).toBeNull();
+    expect(harness.prepareTailnet).not.toHaveBeenCalled();
+    await act(async () => button("submit").click());
+    expect(harness.prepareTailnet).toHaveBeenCalledWith("100.80.0.2:4871", "");
+    expect(harness.connectPress).toHaveBeenCalledExactlyOnceWith(
+      "http://127.0.0.1:43773/#token=one-time",
+      undefined,
+    );
+    harness.clipboard.mockResolvedValue("http://192.168.0.5:3773/pair#token=second");
+    await act(async () => button("Scan again").click());
+    await act(async () => button("Paste pairing link").click());
+    expect(button("submit").disabled).toBe(true);
+    act(() => button("Direct").click());
+    await act(async () => button("submit").click());
+    expect(harness.prepareTailnet).toHaveBeenCalledTimes(1);
+    expect(harness.connectPress).toHaveBeenLastCalledWith(
+      "http://192.168.0.5:3773/#token=second",
+      undefined,
+    );
+  } finally {
+    act(() => root.unmount());
+    harness.embedded = false;
   }
 });

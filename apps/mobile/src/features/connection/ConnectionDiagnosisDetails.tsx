@@ -18,6 +18,7 @@ import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { environmentCatalog } from "../../connection/catalog";
+import { useTailnetStartupLabel } from "./tailnet";
 import { cn } from "../../lib/cn";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 
@@ -29,13 +30,16 @@ export function useConnectionDiagnosis(
   presentation: EnvironmentPresentation | null,
 ) {
   const messages = useMessages();
+  const startupLabel = useTailnetStartupLabel(environmentId);
   const state = AsyncResult.getOrElse(
     useAtomValue(environmentCatalog.stateAtom(environmentId)),
     () => AVAILABLE_CONNECTION_STATE,
   );
-  if (presentation === null || !presentation.entry.enabled) return { diagnosis: null, state };
+  if (presentation === null || !presentation.entry.enabled || startupLabel)
+    return { diagnosis: null, state, startupLabel };
   const phase = presentation.connection.phase;
-  if (phase === "connected" || phase === "unsupported") return { diagnosis: null, state };
+  if (phase === "connected" || phase === "unsupported")
+    return { diagnosis: null, state, startupLabel };
   const relayOnly =
     connectionRoutes(presentation.entry).length === 1 && hasRelayRoute(presentation.entry);
   const diagnosis = presentConnectionDiagnosis(
@@ -48,7 +52,7 @@ export function useConnectionDiagnosis(
     },
     messages,
   );
-  return { diagnosis, state };
+  return { diagnosis, state, startupLabel };
 }
 
 export function ConnectionDiagnosisDetails(props: {

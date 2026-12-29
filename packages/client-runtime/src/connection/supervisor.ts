@@ -2116,16 +2116,38 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     "wakeup-listener",
     wakeups.changes.pipe(
       Stream.filter(ConnectionWakeups.reachesConnectionSupervisor),
-      Stream.runForEach((reason) =>
-        // A suspended app can miss a network change, and rotated credentials can
-        // make a previously refused route ready again.
-        (reason === "network-changed" ||
-        reason === "credentials-changed" ||
-        reason === "application-active-probe" ||
-        reason === "application-active-long"
-          ? forgetSilentRoutes
-          : Effect.void
-        ).pipe(Effect.andThen(signal({ _tag: "Wakeup", reason }))),
+      Stream.runForEach(
+        Effect.fnUntraced(function* (event) {
+          if (typeof event !== "string") {
+            const entry = yield* Ref.get(currentEntry);
+            const route = connectionRoutes(entry).find(
+              (candidate) =>
+                connectionRouteKind(candidate) === "loopback" &&
+                routeHttpBaseUrl(candidate)?.replace(/\/$/, "") === event.origin,
+            );
+            if (!route) return;
+            // A local forwarder can be deliberately stopped just after a handover. Its next
+            // successful dial retires that route's cooldown without disturbing any other route.
+            const id = connectionRouteId(route.target);
+            yield* Ref.update(routeCooldowns, (previous) => {
+              if (!previous.has(id)) return previous;
+              const next = new Map(previous);
+              next.delete(id);
+              return next;
+            });
+          }
+          const reason = typeof event === "string" ? event : "network-changed";
+          // A suspended app can miss a network change, and rotated credentials can
+          // make a previously refused route ready again.
+          if (
+            reason === "network-changed" ||
+            reason === "credentials-changed" ||
+            reason === "application-active-probe" ||
+            reason === "application-active-long"
+          )
+            yield* forgetSilentRoutes;
+          yield* signal({ _tag: "Wakeup", reason });
+        }),
       ),
     ),
   );

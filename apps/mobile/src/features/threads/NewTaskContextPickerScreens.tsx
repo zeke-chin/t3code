@@ -68,10 +68,14 @@ function EnvironmentPickerRow(props: {
   const messages = useMessages();
   const [expanded, setExpanded] = useState(false);
   const { presentation } = useEnvironmentPresentation(props.environmentId);
-  const { diagnosis, state } = useConnectionDiagnosis(props.environmentId, presentation);
+  const { diagnosis, state, startupLabel } = useConnectionDiagnosis(
+    props.environmentId,
+    presentation,
+  );
   const { onReconnectEnvironment } = useRemoteConnections();
   const connection = presentation?.connection;
   const status =
+    startupLabel ??
     diagnosis?.headline ??
     (connection ? environmentStatusText({ ...connection, error: null }, messages) : gt`Offline`);
   return (
@@ -145,14 +149,14 @@ function EnvironmentPickerRow(props: {
           ) : (
             <Text className="text-sm text-foreground-muted">{status}</Text>
           )}
-          {state.retryAt ? (
+          {!startupLabel && state.retryAt ? (
             <Text className="text-sm text-foreground-muted">
               <T>
                 Next reconnect at <Var>{new Date(state.retryAt).toLocaleTimeString()}</Var>
               </T>
             </Text>
           ) : null}
-          {connection?.phase !== "connected" ? (
+          {!startupLabel && connection?.phase !== "connected" ? (
             <Button
               label={gt`Reconnect now`}
               onPress={() => onReconnectEnvironment(props.environmentId)}

@@ -38,6 +38,7 @@ import { cn } from "../../lib/cn";
 import { environmentPresentations } from "../../state/presentation";
 import { environmentSession } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { isTailnetRoute, tailnetPreferencesAtom } from "../connection/tailnet";
 import { connectionTone } from "../connection/connectionTone";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { SessionPermissions } from "./access/SessionPermissions";
@@ -247,8 +248,10 @@ function RouteRow(props: {
   const messages = useMessages();
   const { route, lifted, offset } = props;
   const pairing = props.pairingRouteId === connectionRouteId(route.target);
-  const label = connectionRouteLabelText(route, messages);
-  const address = connectionRouteAddress(route);
+  const target = useAtomValue(tailnetPreferencesAtom)?.target;
+  const embedded = isTailnetRoute(connectionRouteAddress(route)) && !!target;
+  const label = embedded ? gt`Built-in Tailscale` : connectionRouteLabelText(route, messages);
+  const address = embedded ? target : connectionRouteAddress(route);
   const refusedHint =
     props.refused && address !== null
       ? gt`The host refused this device's sign-in. Pair this address again with Add route.`
@@ -311,7 +314,7 @@ function RouteRow(props: {
         )}
       >
         <SymbolView
-          name={ROUTE_ICONS[connectionRouteKind(route)]}
+          name={ROUTE_ICONS[embedded ? "tailnet" : connectionRouteKind(route)]}
           size={ICON_SIZE}
           tintColorClassName="accent-icon"
           type="monochrome"

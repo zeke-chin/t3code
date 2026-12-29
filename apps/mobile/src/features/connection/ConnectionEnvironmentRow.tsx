@@ -1,6 +1,7 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { msg, useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
+import { isTailnetRoute, tailnetPreferencesAtom } from "./tailnet";
 import { ConnectionTraceId } from "./ConnectionTraceId";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { hasSavedBearerRoute, hostFreezeNotice } from "@t3tools/client-runtime/connection";
@@ -66,6 +67,8 @@ export function ConnectionEnvironmentRow(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const tailnetSettings = useAtomValue(tailnetPreferencesAtom);
+  const embedded = isTailnetRoute(props.environment.displayUrl) && !!tailnetSettings?.target;
   const [localUrl, setLocalUrl] = useState(props.environment.displayUrl);
   const url = props.draftUrl ?? localUrl;
   const setUrl = (nextUrl: string) => {
@@ -80,11 +83,15 @@ export function ConnectionEnvironmentRow(props: {
     environmentPresentations.presentationAtom(props.environment.environmentId),
   );
   const canRetry = presentation !== null && hasSavedBearerRoute(presentation.entry);
-  const { diagnosis } = useConnectionDiagnosis(props.environment.environmentId, presentation);
+  const { diagnosis, startupLabel } = useConnectionDiagnosis(
+    props.environment.environmentId,
+    presentation,
+  );
   const enabled = props.environment.isEnabled && !unsupported;
-  const statusLabel = connectionStatusLabel(props.environment, m);
-  const statusTraceId = enabled ? props.environment.connectionErrorTraceId : null;
-  const hasConnectionFailure = enabled && props.environment.connectionError !== null;
+  const statusLabel = startupLabel ?? connectionStatusLabel(props.environment, m);
+  const statusTraceId = enabled && !startupLabel ? props.environment.connectionErrorTraceId : null;
+  const hasConnectionFailure =
+    enabled && !startupLabel && props.environment.connectionError !== null;
   const freeze = enabled
     ? hostFreezeNotice(props.environment.environmentLabel, serverConfig?.lastEventLoopStall, m)
     : null;
@@ -129,7 +136,13 @@ export function ConnectionEnvironmentRow(props: {
         >
           <View className="flex-row items-center gap-1.5">
             <ConnectionStatusDot
-              state={enabled || unsupported ? props.environment.connectionState : "available"}
+              state={
+                startupLabel
+                  ? "connecting"
+                  : enabled || unsupported
+                    ? props.environment.connectionState
+                    : "available"
+              }
               pulse={isRetrying}
               size={8}
             />
@@ -146,8 +159,10 @@ export function ConnectionEnvironmentRow(props: {
             </Text>
           </View>
           {!props.environment.isRelayManaged && props.environment.displayUrl.trim() ? (
-            <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-              {props.environment.displayUrl}
+            <Text className="text-xs text-foreground-muted" numberOfLines={embedded ? 2 : 1}>
+              {embedded
+                ? `${gt`Built-in Tailscale`} · ${tailnetSettings.target}`
+                : props.environment.displayUrl}
             </Text>
           ) : null}
           {diagnosis ? (
@@ -161,6 +176,7 @@ export function ConnectionEnvironmentRow(props: {
             </>
           ) : statusLabel ? (
             <Text
+              accessibilityLiveRegion="polite"
               className={cn(
                 "text-xs",
                 hasConnectionFailure ? "text-danger-foreground" : "text-foreground-muted",
@@ -259,7 +275,7 @@ export function ConnectionEnvironmentRow(props: {
             <Text className="text-sm text-foreground-muted">
               {gt`Managed by ${{ product: "T3 Connect" }}. Tunnel details update automatically.`}
             </Text>
-          ) : (
+          ) : embedded ? null : (
             <ConnectionFormField
               label="URL"
               autoCapitalize="none"
@@ -273,7 +289,7 @@ export function ConnectionEnvironmentRow(props: {
 
           {Platform.OS === "android" ? (
             <View className="flex-row items-center justify-end gap-2">
-              {props.environment.isRelayManaged ? null : (
+              {props.environment.isRelayManaged || embedded ? null : (
                 <View className="flex-1">
                   <Button
                     label={gt`Save`}
@@ -301,7 +317,7 @@ export function ConnectionEnvironmentRow(props: {
             </View>
           ) : (
             <View className="flex-row justify-end gap-2">
-              {props.environment.isRelayManaged ? null : (
+              {props.environment.isRelayManaged || embedded ? null : (
                 <Pressable
                   className="min-h-[42px] flex-1 flex-row items-center justify-center gap-1.5 rounded-[14px] bg-primary px-3.5 py-2.5 active:opacity-70"
                   onPress={handleSave}

@@ -1,4 +1,5 @@
 import { installBackgroundConnection } from "./connection/background-connection";
+import { installTailnet } from "./features/connection/tailnet";
 import { installPermissionUpdateNotice } from "./features/connection/permissionUpdateNotice";
 import { installComposerAttachmentUploads } from "./state/composer-attachment-uploads";
 import { installThreadOutboxDelivery } from "./state/threadOutboxDelivery";
@@ -294,6 +295,7 @@ const appServiceDisposers = [
     move: (from, to) => moveComposerDraftContent(scopedThreadKey(from), scopedThreadKey(to)),
   }),
   installAppearanceRuntime(),
+  installTailnet(),
   installBackgroundConnection(environmentCatalog.catalogValueAtom),
   installAgentThreadRowLayout(),
   installSubscriptionUsageRefresh(),
