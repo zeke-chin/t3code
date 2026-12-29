@@ -62,7 +62,7 @@ private final class BackgroundConnection: NSObject, CLLocationManagerDelegate {
   private var minutes: Int
   private var manager: CLLocationManager?
   private var started: ContinuousClock.Instant?
-  private var expiry: Task<Void, Never>?
+  private var expiry: DispatchSourceTimer?
   private let publish: ([String: Any]) -> Void
 
   init(publish: @escaping ([String: Any]) -> Void) {
@@ -80,12 +80,16 @@ private final class BackgroundConnection: NSObject, CLLocationManagerDelegate {
     return started.advanced(by: .seconds(minutes * 60))
   }
 
+  private var remainingSeconds: TimeInterval? {
+    guard let deadline else { return nil }
+    let remaining = ContinuousClock.now.duration(to: deadline).components
+    return Double(remaining.seconds) + Double(remaining.attoseconds) / 1e18
+  }
+
   private func report() {
     var status: [String: Any] = ["state": state.rawValue, "minutes": minutes]
-    if let deadline {
-      let remaining = ContinuousClock.now.duration(to: deadline).components
-      let seconds = Double(remaining.seconds) + Double(remaining.attoseconds) / 1e18
-      status["expiresAtMs"] = (Date().timeIntervalSince1970 + seconds) * 1000
+    if let remainingSeconds {
+      status["expiresAtMs"] = (Date().timeIntervalSince1970 + remainingSeconds) * 1000
     }
     publish(status)
   }
@@ -100,13 +104,18 @@ private final class BackgroundConnection: NSObject, CLLocationManagerDelegate {
   private func scheduleExpiry() {
     expiry?.cancel()
     expiry = nil
-    if let deadline {
-      guard deadline > .now else { return finish(.expired) }
-      expiry = Task { @MainActor [weak self] in
-        do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
-        guard !Task.isCancelled else { return }
-        self?.finish(.expired)
+    if let remainingSeconds {
+      guard remainingSeconds > 0 else { return finish(.expired) }
+      // iOS can coalesce a long background sleep well past the user's chosen stop time.
+      let timer = DispatchSource.makeTimerSource(flags: .strict, queue: .main)
+      timer.schedule(wallDeadline: .now() + remainingSeconds, leeway: .nanoseconds(0))
+      timer.setEventHandler { [weak self] in
+        guard let self, let deadline = self.deadline else { return }
+        if deadline <= .now { self.finish(.expired) }
+        else { self.scheduleExpiry() }
       }
+      expiry = timer
+      timer.activate()
     }
     report()
   }
