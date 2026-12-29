@@ -109,6 +109,7 @@ final class TailnetNode {
     publish(.starting)
     do {
       try prepareDirectory()
+      if authKey != nil { try discardNetworkMap() }
     } catch {
       return publish(.error("storage"))
     }
@@ -170,8 +171,11 @@ final class TailnetNode {
     guard tailscale_status_json(node, &result) == 0, let result else { return nil }
     defer { free(result) }
     let data = Data(bytesNoCopy: result, count: strlen(result), deallocator: .none)
-    struct Backend: Decodable { let BackendState: String }
-    return try? JSONDecoder().decode(Backend.self, from: data).BackendState
+    struct Backend: Decodable { let BackendState: String; let AuthURL: String }
+    guard let backend = try? JSONDecoder().decode(Backend.self, from: data) else { return nil }
+    // A node started from a cached map still says Running after the control server asks it to sign in.
+    if backend.BackendState == "Running", !backend.AuthURL.isEmpty { return "NeedsLogin" }
+    return backend.BackendState
   }
 
   private func nodeReady(_ node: Int32, config: Config) {
@@ -193,6 +197,17 @@ final class TailnetNode {
     let listener = TailnetForwarder(node: node, target: config.target) { [weak self, weak monitor] error in
       self?.queue.async { [weak self, weak monitor] in
         guard let self, let monitor, self.pathMonitor === monitor else { return }
+        // A cached map reports Running before the control server can reject this device.
+        if error != nil {
+          switch self.backendState(node) {
+          case "NeedsLogin":
+            self.shutdown()
+            return self.publish(.needsKey)
+          case "NeedsMachineAuth":
+            return self.publish(.needsApproval)
+          default: break
+          }
+        }
         self.publish(.running(ip, target: config.target, routeError: error))
       }
     }
@@ -232,6 +247,13 @@ final class TailnetNode {
     values.isExcludedFromBackup = true
     var path = directory
     try path.setResourceValues(values)
+  }
+
+  // With a cached map, Up would succeed before the control server has accepted the new key.
+  private func discardNetworkMap() throws {
+    let cache = directory.appending(path: "profile-data", directoryHint: .isDirectory)
+    guard FileManager.default.fileExists(atPath: cache.path) else { return }
+    try FileManager.default.removeItem(at: cache)
   }
 
   private func stopForwarder() {

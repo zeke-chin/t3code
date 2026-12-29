@@ -34,6 +34,17 @@ GO
 
 # set_logfd(-1) leaves UserLogf printing sign-in URLs to the process console.
 sed -i '' 's/s\.s\.Logf = logger\.Discard/s.s.UserLogf = logger.Discard; s.s.Logf = logger.Discard/' tailscale.go
+
+# A stable UDP port keeps replies reaching a quickly reopened app. Peers send to the old address for
+# several seconds, and a lost WireGuard handshake is only retried after five.
+perl -0pi -e 's/s: &tsnet\.Server\{\}/s: &tsnet.Server{Port: 41642}/ or die "Port patch failed\n"' tailscale.go
+
+# Start from the last network map instead of waiting for the control server. Tailscale does not grant
+# mobile clients this attribute yet, so assume it unless the tailnet policy disables it.
+go mod vendor
+perl -0pi -e 's/(\) SelfHasCap\(wantCap nodecap\.Cap\) bool \{\n)/$1\tif wantCap == nodecap.CacheNetworkMaps {\n\t\treturn !nb.SelfHasCapOr(nodecap.DisableCacheNetworkMaps, false)\n\t}\n/ or die "Network map patch failed\n"' \
+  vendor/tailscale.com/ipn/ipnlocal/node_backend.go
+
 export GOOS=ios GOARCH=arm64 CGO_ENABLED=1
 build_slice() {
   CC="$PWD/swift/script/clangwrap-$1.sh" go build -trimpath -tags ios,ts_omit_logtail \
