@@ -4,6 +4,7 @@ import {
   enabledEnvironmentIds,
   type EnvironmentCatalogState,
 } from "@t3tools/client-runtime/state/connections";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 import { requireOptionalNativeModule } from "expo";
 
@@ -37,7 +38,7 @@ interface BackgroundStatus {
 
 interface BackgroundModule {
   readonly available: boolean;
-  refresh(): Promise<void>;
+  setHasEnvironments(available: boolean): Promise<void>;
   start(): Promise<void>;
   stop(): Promise<void>;
   setDuration(minutes: DurationMinutes): Promise<void>;
@@ -58,29 +59,38 @@ export const backgroundStatusAtom = Atom.make<BackgroundStatus | null>(null).pip
 );
 
 export function installBackgroundConnection(catalog: Atom.Atom<EnvironmentCatalogState>) {
-  if (!backgroundConnection) return () => {};
+  const connection = backgroundConnection;
+  if (!connection) return () => {};
   const work = Symbol("background-connection");
-  let unsubscribe: (() => void) | undefined;
-  const release = () => {
-    unsubscribe?.();
-    unsubscribe = undefined;
-    setBackgroundUse(work, []);
-  };
-  const listener = backgroundConnection.addListener("backgroundConnectionStatus", (status) => {
+  let active = false;
+  let ids: EnvironmentId[] = [];
+  let hasEnvironments: boolean | undefined;
+  const listener = connection.addListener("backgroundConnectionStatus", (status) => {
     appAtomRegistry.set(backgroundStatusAtom, status);
-    if (status.state !== "active") {
-      release();
-      return;
-    }
-    unsubscribe ??= appAtomRegistry.subscribe(
-      catalog,
-      (snapshot) => setBackgroundUse(work, Array.from(enabledEnvironmentIds(snapshot))),
-      { immediate: true },
-    );
+    const next = status.state === "active";
+    if (active === next) return;
+    active = next;
+    setBackgroundUse(work, active ? ids : []);
   });
-  void backgroundConnection.refresh();
+  const unsubscribe = appAtomRegistry.subscribe(
+    catalog,
+    (snapshot) => {
+      if (!snapshot.isReady) return;
+      ids = Array.from(enabledEnvironmentIds(snapshot));
+      if (active) setBackgroundUse(work, ids);
+      const available = ids.length > 0;
+      if (available === hasEnvironments) return;
+      hasEnvironments = available;
+      void connection.setHasEnvironments(available).catch(() => {
+        hasEnvironments = undefined;
+        console.warn("Could not update background connection availability");
+      });
+    },
+    { immediate: true },
+  );
   return () => {
+    unsubscribe();
     listener.remove();
-    release();
+    setBackgroundUse(work, []);
   };
 }

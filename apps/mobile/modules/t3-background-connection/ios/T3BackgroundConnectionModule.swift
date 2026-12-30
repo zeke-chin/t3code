@@ -18,8 +18,8 @@ public final class T3BackgroundConnectionModule: Module {
     Events("backgroundConnectionStatus")
     Constant("available") { self.available }
 
-    AsyncFunction("refresh") {
-      if self.available { self.session.refresh() }
+    AsyncFunction("setHasEnvironments") { (available: Bool) in
+      if self.available { self.session.setHasEnvironments(available) }
     }.runOnQueue(.main)
 
     AsyncFunction("start") {
@@ -27,7 +27,7 @@ public final class T3BackgroundConnectionModule: Module {
     }.runOnQueue(.main)
 
     AsyncFunction("stop") {
-      if self.available { self.session.finish(.off) }
+      if self.available { self.session.stop() }
     }.runOnQueue(.main)
 
     AsyncFunction("setDuration") { (minutes: Int) in
@@ -73,12 +73,15 @@ private final class BackgroundConnection: NSObject, CLLocationManagerDelegate {
     case off, requesting, active, denied, restricted, failed, expired, interrupted
   }
 
+  private static let enabledKey = "t3.backgroundConnection.enabled"
   private static let durationKey = "t3.backgroundConnection.minutes"
   private static let runningKey = "t3.backgroundConnection.running"
   private static let choices = [15, 30, 60, 180, 0]
 
   private(set) var state: State
   let activity = ConnectionActivity()
+  private var hasEnvironments = false
+  private var pendingStart: Bool
   private var minutes: Int
   private var manager: CLLocationManager?
   private var started: ContinuousClock.Instant?
@@ -88,6 +91,7 @@ private final class BackgroundConnection: NSObject, CLLocationManagerDelegate {
   init(publish: @escaping ([String: Any]) -> Void) {
     self.publish = publish
     let defaults = UserDefaults.standard
+    pendingStart = defaults.object(forKey: Self.enabledKey) as? Bool ?? true
     let saved = defaults.object(forKey: Self.durationKey) as? Int ?? 60
     minutes = Self.choices.contains(saved) ? saved : 60
     state = defaults.bool(forKey: Self.runningKey) ? .interrupted : .off
@@ -143,7 +147,30 @@ private final class BackgroundConnection: NSObject, CLLocationManagerDelegate {
     report()
   }
 
+  func setHasEnvironments(_ available: Bool) {
+    let lostLast = hasEnvironments && !available
+    hasEnvironments = available
+    if lostLast, manager != nil {
+      pendingStart = true
+      return finish(.off)
+    }
+    refresh()
+  }
+
   func start() {
+    UserDefaults.standard.set(true, forKey: Self.enabledKey)
+    begin()
+  }
+
+  func stop() {
+    UserDefaults.standard.set(false, forKey: Self.enabledKey)
+    pendingStart = false
+    finish(.off)
+  }
+
+  private func begin() {
+    // Consume the launch request once. Returning to the app must not renew an expired timer.
+    pendingStart = false
     guard manager == nil else { return report() }
     guard UIApplication.shared.applicationState == .active else { return finish(.interrupted) }
     let manager = CLLocationManager()
@@ -159,12 +186,21 @@ private final class BackgroundConnection: NSObject, CLLocationManagerDelegate {
   }
 
   func refresh() {
+    if pendingStart, hasEnvironments, UIApplication.shared.applicationState == .active {
+      return begin()
+    }
     if let deadline, deadline <= .now { return finish(.expired) }
     guard let manager else {
       if state == .denied || state == .restricted || state == .interrupted {
         switch CLLocationManager().authorizationStatus {
         case .denied: state = .denied
         case .restricted: state = .restricted
+        case .authorizedWhenInUse, .authorizedAlways:
+          if state == .denied || state == .restricted {
+            pendingStart = true
+            if hasEnvironments, UIApplication.shared.applicationState == .active { return begin() }
+            state = .off
+          }
         default: if state != .interrupted { state = .off }
         }
       }
@@ -187,7 +223,7 @@ private final class BackgroundConnection: NSObject, CLLocationManagerDelegate {
       state = .active
       started = .now
       UserDefaults.standard.set(true, forKey: Self.runningKey)
-      activity.start { [weak self] in self?.finish(.off) }
+      activity.start { [weak self] in self?.stop() }
       manager.startUpdatingLocation()
       scheduleExpiry()
     @unknown default: finish(.failed)
