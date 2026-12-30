@@ -56,7 +56,7 @@ struct ConnectionWidget: Widget {
               VStack(spacing: 2) {
                 Rows(context: context)
                 Divider().overlay(.white.opacity(0.15))
-                Footer(context: context)
+                Footer(context: context).fixedSize(horizontal: false, vertical: true)
               }
             }
           }
@@ -185,10 +185,14 @@ private struct Rows: View {
           .font(.subheadline).foregroundStyle(.secondary)
           .lineLimit(2).multilineTextAlignment(.center).frame(minHeight: 42)
       } else {
+        // The header and system insets leave about 101 pt for three rows, the divider and the 29 pt footer.
+        let rowHeight: CGFloat = snapshot.rows.count >= 3 ? 22 : 25
         ForEach(snapshot.rows, id: \.path) { row in
           if let destination = row.url {
             Link(destination: destination) {
               SessionRow(row: row, live: snapshot.phase == "connected" || snapshot.phase == "partial")
+                .frame(minHeight: 20, idealHeight: rowHeight, maxHeight: rowHeight)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
           }
@@ -242,8 +246,8 @@ private struct SessionRow: View {
       }
     }
     .foregroundStyle(live ? Color.white : .gray).lineLimit(1)
-    .frame(maxWidth: .infinity, minHeight: 25, alignment: .leading)
-    .contentShape(Rectangle()).privacySensitive()
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .privacySensitive()
   }
 }
 
