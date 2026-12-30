@@ -21,6 +21,8 @@ struct ConnectionAttributes: ActivityAttributes {
     let cancel: String
     let continued: String
     let stale: String
+    let working: String?
+    let waiting: String?
   }
 
   struct Snapshot: Codable, Hashable {
@@ -30,6 +32,7 @@ struct ConnectionAttributes: ActivityAttributes {
     let status: String
     let message: String
     let count: Int
+    let waitingCount: Int?
     let summary: String
     let labels: Labels
     var highlight: Row?

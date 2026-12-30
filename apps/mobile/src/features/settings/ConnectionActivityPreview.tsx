@@ -182,7 +182,9 @@ export function ConnectionActivityPreview({
   readonly onConfigure: (mode: ActivityMode, titles: boolean, recent: boolean) => void;
 }) {
   const gt = useGT();
-  const count = 2;
+  const working = 1;
+  const waiting = 1;
+  const count = working + waiting;
   const [location, setLocation] = useState(false);
   const [ended, setEnded] = useState(false);
   const [previousMode, setPreviousMode] = useState<Display>("status");
@@ -235,7 +237,12 @@ export function ConnectionActivityPreview({
             accessibilityRole="button"
             accessibilityLabel={gt`Compact`}
             accessibilityHint={modeHint}
-            accessibilityValue={{ text: compactLabels[mode] }}
+            accessibilityValue={{
+              text:
+                mode === "count"
+                  ? [gt`Working`, working, gt`Needs attention`, waiting].join(" ")
+                  : compactLabels[mode],
+            }}
             onPress={cycle}
             className="active:opacity-80"
           >
@@ -256,12 +263,24 @@ export function ConnectionActivityPreview({
                         <T3Wordmark height={13} color="white" />
                         {mode === "count" ? (
                           <View className="flex-row items-center gap-1">
-                            <SymbolView
-                              name="bubble.left.and.bubble.right"
-                              size={14}
-                              tintColor={tint}
-                            />
-                            <PreviewText color={tint}>{count}</PreviewText>
+                            <View className="flex-row items-center gap-0.5">
+                              <SymbolView
+                                name="progress.indicator"
+                                size={14}
+                                weight="semibold"
+                                tintColor={tint}
+                              />
+                              <PreviewText color={tint}>{working}</PreviewText>
+                            </View>
+                            <View className="flex-row items-center gap-0.5">
+                              <SymbolView
+                                name="hand.raised.fill"
+                                size={13}
+                                weight="semibold"
+                                tintColor="#ffc469"
+                              />
+                              <PreviewText color="#ffc469">{waiting}</PreviewText>
+                            </View>
                           </View>
                         ) : mode === "timer" && countdown ? (
                           <PreviewText color={tint}>{countdown}</PreviewText>

@@ -200,6 +200,7 @@ export function selectActivityThreads(
     }
   }
   return {
+    waitingCount: waiting.length,
     active: [...waiting.sort(newestFirst), ...working.sort(newestFirst)].map(
       ({ thread }) => thread,
     ),
