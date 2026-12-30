@@ -1,3 +1,4 @@
+import { threadActivityKinds } from "@t3tools/client-runtime/state/thread-activity";
 import { useAtomValue } from "@effect/atom-react";
 import { msg, part, plural, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
@@ -8,6 +9,7 @@ import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import {
+  activityModes,
   backgroundConnection,
   backgroundDurations,
   backgroundStatusAtom,
@@ -38,7 +40,7 @@ export function BackgroundConnectionSection({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState<"duration" | "activity" | null>(null);
   const [commandFailed, setCommandFailed] = useState(false);
   const status = useAtomValue(backgroundStatusAtom);
   const expiresAt = status?.expiresAtMs;
@@ -48,6 +50,18 @@ export function BackgroundConnectionSection({
   if (!backgroundConnection || !status) return null;
   const { state } = status;
   const connection = backgroundConnection;
+  const alertLabels = {
+    completed: gt`Task completed`,
+    approval: gt`Needs approval`,
+    input: gt`Needs reply`,
+    failed: gt`Task failed`,
+  };
+  const modeLabels = {
+    status: gt`Connection status`,
+    count: gt`Active thread count`,
+    timer: gt`Countdown`,
+    off: gt`Off`,
+  };
   const run = (action: Promise<unknown>) => {
     setCommandFailed(false);
     void action.catch(() => setCommandFailed(true));
@@ -100,25 +114,84 @@ export function BackgroundConnectionSection({
       <ListRow
         label={gt`Keep connected for`}
         detail={m(durationLabel(status.minutes))}
-        onPress={() => setExpanded(!expanded)}
+        onPress={() => setExpanded(expanded === "duration" ? null : "duration")}
       />
-      {expanded
+      {expanded === "duration"
         ? backgroundDurations.map((choice) => (
             <ListChoiceRow
               key={choice}
               label={m(durationLabel(choice))}
               selected={choice === status.minutes}
               onPress={() => {
-                setExpanded(false);
+                setExpanded(null);
                 run(connection.setDuration(choice));
               }}
             />
           ))
         : null}
-      {state === "denied" || state === "restricted" ? (
+      <ListRow
+        label={gt`Dynamic Island`}
+        detail={modeLabels[status.activityMode]}
+        description={
+          status.activityFailed
+            ? gt`Couldn’t start the Live Activity. Background connections still work.`
+            : !status.activityEnabled && status.activityMode !== "off"
+              ? gt`Allow Live Activities in iOS Settings.`
+              : undefined
+        }
+        onPress={() => setExpanded(expanded === "activity" ? null : "activity")}
+      />
+      {expanded === "activity" ? (
+        <>
+          {activityModes.map((mode) => (
+            <ListChoiceRow
+              key={mode}
+              label={modeLabels[mode]}
+              description={
+                mode === "timer" && status.minutes === 0
+                  ? gt`Shows connection status without a time limit.`
+                  : undefined
+              }
+              selected={mode === status.activityMode}
+              onPress={() => run(connection.configureActivity(mode, status.activityTitles))}
+            />
+          ))}
+          <ListToggleRow
+            label={gt`Show thread titles when expanded`}
+            disabled={status.activityMode === "off"}
+            value={status.activityTitles}
+            onValueChange={(titles) =>
+              run(connection.configureActivity(status.activityMode, titles))
+            }
+          />
+        </>
+      ) : null}
+      {state === "denied" ||
+      state === "restricted" ||
+      (!status.activityEnabled && status.activityMode !== "off") ? (
         <ListActionRow label={gt`Open Settings`} onPress={() => run(Linking.openSettings())} />
       ) : null}
     </SettingsSection>
   );
-  return standalone ? <View className="mt-5">{section}</View> : section;
+  return (
+    <View className={standalone ? "mt-5 gap-5" : "gap-5"}>
+      {section}
+      {expanded === "activity" && status.activityMode !== "off" ? (
+        <SettingsSection
+          separated
+          title={gt`Dynamic Island alerts`}
+          footer={gt`Alerts for the thread you’re viewing are muted. Events within 5 seconds are grouped.`}
+        >
+          {threadActivityKinds.map((kind) => (
+            <ListToggleRow
+              key={kind}
+              label={alertLabels[kind]}
+              value={status.activityAlerts.includes(kind)}
+              onValueChange={(enabled) => run(connection.setActivityAlert(kind, enabled))}
+            />
+          ))}
+        </SettingsSection>
+      ) : null}
+    </View>
+  );
 }

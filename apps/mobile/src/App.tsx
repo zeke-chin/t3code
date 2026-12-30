@@ -1,4 +1,7 @@
-import { installBackgroundConnection } from "./connection/background-connection";
+import {
+  backgroundConnection,
+  installBackgroundConnection,
+} from "./connection/background-connection";
 import { installTailnet } from "./features/connection/tailnet";
 import { installPermissionUpdateNotice } from "./features/connection/permissionUpdateNotice";
 import { installComposerAttachmentUploads } from "./state/composer-attachment-uploads";
@@ -111,6 +114,7 @@ import {
 } from "./lib/launch-splash";
 import { useMobileNavigationTheme } from "./lib/useMobileNavigationTheme";
 import { installUiRuntimeMemoryWarningGc } from "./lib/useUiRuntimeMemoryWarningGc";
+import { ConnectionActivityCoordinator } from "./features/connection/ConnectionActivity";
 import { SubscriptionUsageCoordinator } from "./widgets/SubscriptionUsageCoordinator";
 import { ConnectDeviceApprovalCoordinator } from "./features/connection/ConnectDeviceApprovalCoordinator";
 import { installSubscriptionUsageRefresh } from "./widgets/useSubscriptionUsage";
@@ -178,6 +182,7 @@ const appLinking = {
   prefixes: [
     Linking.createURL("/"),
     "t3code://",
+    ...(backgroundConnection ? ["t3code-tailnet://"] : []),
     "t3code-dev://",
     "t3code-preview://",
     DEFAULT_HOSTED_APP_URL,
@@ -448,6 +453,7 @@ function AppContent() {
       {hasCloudPublicConfig() ? <ConnectLaunch /> : <SplashScreenCoordinator />}
       <QuickActionsLanguage />
       <SubscriptionUsageCoordinator />
+      {backgroundConnection ? <ConnectionActivityCoordinator /> : null}
       <ConnectDeviceApprovalCoordinator />
       <GestureHandlerRootView
         className="flex-1"
