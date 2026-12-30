@@ -33,11 +33,7 @@ function durationLabel(minutes: number) {
   )}`;
 }
 
-export function BackgroundConnectionSection({
-  standalone = false,
-}: {
-  readonly standalone?: boolean;
-}) {
+export function BackgroundConnectionSection() {
   const gt = useGT();
   const m = useMessages();
   const [expanded, setExpanded] = useState<"duration" | "activity" | null>(null);
@@ -162,7 +158,7 @@ export function BackgroundConnectionSection({
     </SettingsSection>
   );
   return (
-    <View className={standalone ? "mt-5 gap-5" : "gap-5"}>
+    <View className="mt-5 gap-5">
       {section}
       {expanded === "activity" && status.activityMode !== "off" ? (
         <SettingsSection

@@ -209,7 +209,7 @@ export function SettingsEnvironmentsRouteScreen() {
             : {})}
         />
         <TailnetSettingsLink />
-        <BackgroundConnectionSection standalone />
+        <BackgroundConnectionSection />
         <PullRequestRoutingSettings />
       </ScrollView>
     </SettingsScreen>

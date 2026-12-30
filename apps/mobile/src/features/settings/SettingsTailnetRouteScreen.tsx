@@ -23,7 +23,6 @@ import {
   tailnetMessage,
   tailnetStatusAtom,
 } from "../connection/tailnet";
-import { BackgroundConnectionSection } from "./BackgroundConnectionSection";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 
@@ -122,8 +121,6 @@ function TailnetForm({ saved }: { readonly saved: TailnetPreferences | undefined
           }}
         />
       </SettingsSection>
-
-      <BackgroundConnectionSection />
 
       {enabled ? (
         <>
