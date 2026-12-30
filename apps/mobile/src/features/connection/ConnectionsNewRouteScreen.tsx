@@ -30,7 +30,7 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import { tailnet } from "../../native/tailnet";
 import {
   prepareTailnetRoute,
-  releaseUnpairedRoute,
+  finishTailnetPairing,
   tailnetMessage,
   tailnetPreferencesAtom,
   tailnetStatusAtom,
@@ -139,13 +139,14 @@ function PairingForm({
   );
   const [codeInput, setCodeInput] = useState(chooseRoute ? "" : initialPairing.code);
   const [manual, setManual] = useState(!chooseRoute);
+  const [pasteHint, setPasteHint] = useState(false);
   const [scanned, setScanned] = useState(false);
   const target = viaTailnet ? tailnetPairingTarget(hostInput) : null;
   const targetError =
     !viaTailnet || !hostInput.trim()
       ? null
       : !target
-        ? gt`Choose Tailscale IP on your Mac and scan again, or switch to Direct.`
+        ? gt`Enter a Tailscale IP or an HTTPS address ending in .ts.net, with its port.`
         : target.endsWith(":22")
           ? gt`Port 22 is usually SSH. Use the T3 Code port shown on your Mac, usually 3773.`
           : null;
@@ -193,6 +194,7 @@ function PairingForm({
         status.state === "needsApproval"));
 
   const clearError = () => {
+    setPasteHint(false);
     setSubmitError(null);
     setOwnAttempt(true);
   };
@@ -283,11 +285,31 @@ function PairingForm({
   };
 
   const pastePairingLink = async () => {
-    try {
-      applyPairingLink(await Clipboard.getStringAsync());
-    } catch {
-      setSubmitError(gt`Use the pairing link from Sharing & access on your Mac.`);
+    const value = await Clipboard.getStringAsync().catch(() => "");
+    if (!mountedRef.current || !navigation.isFocused()) return;
+    if (value.trim()) return applyPairingLink(value);
+    // iOS can deny a programmatic read while still allowing Paste in a text field.
+    setScannerPaused(true);
+    setManual(true);
+    clearError();
+    setPasteHint(true);
+  };
+
+  const connectEnvironment = async () => {
+    let host = hostInput;
+    if (target) {
+      setAuthKey("");
+      const result = await prepareTailnetRoute(target, needsKey ? authKey : "");
+      if (!mountedRef.current || !navigation.isFocused()) return;
+      if (result.state !== "running") {
+        setSubmitError(m(tailnetMessage(result)));
+        return;
+      }
+      host = result.localUrl;
     }
+    const pairingUrl = buildPairingUrl(host, codeInput);
+    if (!viaTailnet) onChangeConnectionPairingUrl(pairingUrl);
+    return onConnectPress(pairingUrl, routeFor);
   };
 
   const handleSubmit = async () => {
@@ -295,34 +317,17 @@ function PairingForm({
     setOwnAttempt(true);
     setSubmitError(null);
     setIsSubmitting(true);
-    let host = hostInput;
-    if (viaTailnet && target) {
-      setAuthKey("");
-      const result = await prepareTailnetRoute(target, authKey);
-      if (
-        !mountedRef.current ||
-        !navigation.isFocused() ||
-        result.state !== "running" ||
-        !result.localUrl
-      ) {
-        void releaseUnpairedRoute(target);
-        if (mountedRef.current) {
-          setIsSubmitting(false);
-          setSubmitError(m(tailnetMessage(result)));
-        }
-        return;
-      }
-      host = result.localUrl;
-    }
-    const pairingUrl = buildPairingUrl(host, codeInput);
-    if (!viaTailnet) onChangeConnectionPairingUrl(pairingUrl);
-    const outcome = await onConnectPress(pairingUrl, routeFor);
-    if (!outcome.ok && target) void releaseUnpairedRoute(target);
+    const outcome = await connectEnvironment().catch(() => ({
+      ok: false,
+      error: gt`Failed to pair with the environment.`,
+    }));
+    if (target) void finishTailnetPairing(target, outcome?.ok === true);
     if (!mountedRef.current) return;
     setIsSubmitting(false);
+    if (!outcome) return;
     setSubmitError(
       viaTailnet && outcome.error?.includes("/.well-known/t3/environment")
-        ? gt`Check the T3 Code port on your Mac and scan its Tailscale IP pairing link again.`
+        ? gt`Check the T3 Code address and port on your Mac, then scan the pairing code again.`
         : outcome.error,
     );
     if (!navigation.isFocused()) return;
@@ -450,9 +455,6 @@ function PairingForm({
                 onPress={() => {
                   setScannerPaused(true);
                   setManual(true);
-                  if (viaTailnet && !hostInput && status.state === "running" && status.target) {
-                    setHostInput(status.target);
-                  }
                   clearError();
                 }}
               />
@@ -500,11 +502,13 @@ function PairingForm({
                 )}
               >
                 {pairingConnectionError ??
-                  (viaTailnet
-                    ? gt`Enter your Mac’s Tailscale IP and T3 Code port. The default port is 3773.`
-                    : linked
-                      ? gt`Create a pairing code on ${{ environment: linked.label }}, in its Settings → Sharing & access or with \`t3 auth pairing create\`, and enter it here.`
-                      : gt`For machines on your local network or tailnet. The machine keeps its own provider credentials.`)}
+                  (pasteHint
+                    ? gt`Touch and hold Address, then choose Paste to fill in the address and pairing code.`
+                    : viaTailnet
+                      ? gt`Use a Tailscale IP with the T3 Code port (default 3773), or the full https://…ts.net address.`
+                      : linked
+                        ? gt`Create a pairing code on ${{ environment: linked.label }}, in its Settings → Sharing & access or with \`t3 auth pairing create\`, and enter it here.`
+                        : gt`For machines on your local network or tailnet. The machine keeps its own provider credentials.`)}
               </Text>
             </View>
           ) : null}
@@ -551,7 +555,7 @@ function PairingScanCard(props: {
   const gt = useGT();
   const light = useAppearancePreferences().themeAppearance === "light";
   const hint = props.viaTailnet
-    ? gt`On your Mac, select Tailscale IP and scan the pairing QR code.`
+    ? gt`Scan the pairing QR code for a Tailscale IP or Tailscale HTTPS address.`
     : gt`On desktop, open Sharing & access or run ${{ command: "t3 pair" }}.`;
   if (props.compact && !props.cameraActive) {
     return (

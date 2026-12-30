@@ -27,6 +27,8 @@ import {
   usableRoutes,
 } from "./routes.ts";
 
+import { allocateTailnetRoute, readTailnetPreferences, tailnetTarget } from "./tailnetRoutes.ts";
+
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 
 function direct(id: string, httpBaseUrl: string): ConnectionRoute {
@@ -350,5 +352,29 @@ describe("learned routes", () => {
       expect(profileOf(route)).toMatchObject({ authorization: "t3-connect" });
       expect(connectionRouteId(route.target)).not.toContain("@");
     }
+  });
+});
+
+describe("built-in Tailscale routes", () => {
+  it("keeps legacy credentials on their original port and separates peers and ports across restarts", () => {
+    const beta = "100.80.0.2:3773";
+    const saved = readTailnetPreferences({ enabled: true, hostname: "phone", target: beta })!;
+    expect(tailnetTarget(saved, "http://127.0.0.1:43773/")).toBe(beta);
+    const metrics = allocateTailnetRoute(
+      saved.routes,
+      [43775],
+      "https://desk.example.ts.net:8443",
+    )!;
+    const routes = [...saved.routes, metrics];
+    expect(allocateTailnetRoute(routes, [], metrics.target)).toEqual(metrics);
+    const second = allocateTailnetRoute(routes, [43775], "100.80.0.2:3774")!;
+    const third = allocateTailnetRoute([...routes, second], [43775], "100.80.0.3:3773")!;
+    const restored = readTailnetPreferences({ ...saved, routes: [...routes, second, third] });
+    expect(tailnetTarget(restored, "http://127.0.0.1:43773")).toBe(beta);
+    expect(tailnetTarget(restored, "http://127.0.0.1:43774")).toBe(metrics.target);
+    expect(tailnetTarget(restored, "http://127.0.0.1:43775")).toBeUndefined();
+    expect(tailnetTarget(restored, "http://127.0.0.1:43776")).toBe(second.target);
+    expect(tailnetTarget(restored, "http://127.0.0.1:43777")).toBe(third.target);
+    expect(tailnetTarget(restored, "http://192.168.1.1:43774")).toBeUndefined();
   });
 });

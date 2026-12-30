@@ -1,3 +1,4 @@
+import { allocateTailnetRoute, tailnetLocalPort } from "@t3tools/client-runtime/connection/tailnet";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -24,73 +25,95 @@ import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/prefer
 
 const startingMessage = msg("Starting Tailscale…");
 const keyName = "t3code.tailnet.authKey";
-const port = 43773;
 export const tailnetStatusAtom = Atom.make<TailnetStatus>({ state: "off" }).pipe(
   Atom.keepAlive,
   Atom.withLabel("mobile:tailnet"),
 );
-
-const localUrl = `http://127.0.0.1:${port}`;
-export const isTailnetRoute = (url: string | null) =>
-  tailnet !== null && (url === localUrl || url === `${localUrl}/`);
-
-const tailnetEnvironmentAtom = Atom.make((get) => {
-  const catalog = get(environmentCatalog.catalogValueAtom);
-  if (!catalog.isReady) return undefined;
-  for (const [id, entry] of catalog.entries) {
-    if (connectionRoutes(entry).some((route) => isTailnetRoute(routeHttpBaseUrl(route)))) return id;
-  }
-  return null;
-}).pipe(Atom.withLabel("mobile:tailnet-environment"));
 
 export const tailnetPreferencesAtom = Atom.make((get) => {
   const stored = get(mobilePreferencesAtom);
   return AsyncResult.isSuccess(stored) ? stored.value.tailnet : undefined;
 }).pipe(Atom.withLabel("mobile:tailnet-preferences"));
 
-interface TailnetStartup {
+interface Binding {
   readonly environmentId: EnvironmentId;
+  readonly localPort: number;
+  readonly enabled: boolean;
+}
+
+const bindingsAtom = Atom.make((get): readonly Binding[] | undefined => {
+  const catalog = get(environmentCatalog.catalogValueAtom);
+  if (!catalog.isReady) return undefined;
+  const bindings: Binding[] = [];
+  for (const [environmentId, entry] of catalog.entries) {
+    for (const route of connectionRoutes(entry)) {
+      const localPort = tailnetLocalPort(routeHttpBaseUrl(route));
+      if (localPort === null) continue;
+      bindings.push({
+        environmentId,
+        localPort,
+        enabled: entry.enabled && !entry.unsupportedReason,
+      });
+    }
+  }
+  return bindings;
+}).pipe(
+  Atom.withEquality<readonly Binding[] | undefined>(
+    (a, b) =>
+      a === b ||
+      (a !== undefined &&
+        b !== undefined &&
+        a.length === b.length &&
+        a.every(
+          (item, i) =>
+            item.environmentId === b[i]?.environmentId &&
+            item.localPort === b[i]?.localPort &&
+            item.enabled === b[i]?.enabled,
+        )),
+  ),
+  Atom.withLabel("mobile:tailnet-bindings"),
+);
+
+interface TailnetStartup {
   readonly phase: "starting" | "connecting";
   readonly failure: ConnectionAttemptError | null;
 }
 
-const startupAtom = Atom.make((get): TailnetStartup | null => {
-  const environmentId = tailnet && get(tailnetEnvironmentAtom);
-  if (!environmentId) return null;
+const startupAtom = Atom.make((get) => {
+  const phases = new Map<EnvironmentId, TailnetStartup>();
   const saved = get(tailnetPreferencesAtom);
-  if (!saved?.enabled || !saved.target) return null;
-  const entry = get(environmentCatalog.catalogValueAtom).entries.get(environmentId);
-  if (!entry?.enabled || entry.unsupportedReason !== undefined) return null;
-  const state = AsyncResult.getOrElse(get(environmentCatalog.stateAtom(environmentId)), () => null);
-  if (state?.phase === "connected" || state?.phase === "blocked" || state?.phase === "offline")
-    return null;
-  const failure = state?.lastFailure ?? null;
-  if (failure && !["network", "timeout", "transport"].includes(failure.reason)) return null;
+  if (!tailnet || !saved?.enabled || !saved.routes.length) return phases;
   const status = get(tailnetStatusAtom);
-  if (
-    status.state === "starting" ||
-    (status.state === "running" && !status.localUrl && !status.routeError)
-  ) {
-    return { environmentId, phase: "starting", failure };
+  const previous = Option.getOrNull(get.self<ReadonlyMap<EnvironmentId, TailnetStartup>>());
+  for (const { environmentId, localPort, enabled } of get(bindingsAtom) ?? []) {
+    if (!enabled || !saved.routes.some((route) => route.localPort === localPort)) continue;
+    const state = AsyncResult.getOrElse(
+      get(environmentCatalog.stateAtom(environmentId)),
+      () => null,
+    );
+    if (state?.phase === "connected" || state?.phase === "blocked" || state?.phase === "offline")
+      continue;
+    const failure = state?.lastFailure ?? null;
+    if (failure && !["network", "timeout", "transport"].includes(failure.reason)) continue;
+    const route =
+      status.state === "running"
+        ? status.routes.find((item) => item.localPort === localPort)
+        : undefined;
+    if (status.state === "starting" || (route && !route.localUrl && !route.routeError)) {
+      phases.set(environmentId, { phase: "starting", failure });
+    }
+    // The supervisor retains the previous failure until the first attempt on the ready route settles.
+    if (route?.localUrl && failure && previous?.get(environmentId)?.failure === failure) {
+      phases.set(environmentId, { phase: "connecting", failure });
+    }
   }
-  // The supervisor retains the previous failure while the first attempt on the ready route runs.
-  const previous = Option.getOrNull(get.self<TailnetStartup | null>());
-  if (
-    status.state === "running" &&
-    status.localUrl &&
-    failure &&
-    previous?.environmentId === environmentId &&
-    previous.failure === failure
-  ) {
-    return { environmentId, phase: "connecting", failure };
-  }
-  return null;
+  return phases;
 }).pipe(Atom.withLabel("mobile:tailnet-startup"));
 
 export function useTailnetStartupLabel(environmentId: EnvironmentId | null) {
   const m = useMessages();
-  const phase = useAtomValue(startupAtom, (startup) =>
-    startup?.environmentId === environmentId ? startup.phase : null,
+  const phase = useAtomValue(startupAtom, (phases) =>
+    environmentId ? (phases.get(environmentId)?.phase ?? null) : null,
   );
   if (phase === null) return null;
   return m(phase === "starting" ? startingMessage : msg`Connecting…`);
@@ -98,99 +121,141 @@ export function useTailnetStartupLabel(environmentId: EnvironmentId | null) {
 
 const publish = (status: TailnetStatus) => appAtomRegistry.set(tailnetStatusAtom, status);
 
-// Serialize Keychain changes with startup so a late read cannot re-enable a stopped node.
+// Serialize Keychain and mapping changes. Probes and T3 pairing requests run outside the queue.
 let pending = Promise.resolve();
 let hasPendingKey = false;
+const pairing = new Map<string, number>();
 function enqueue(operation: () => Promise<void>) {
   pending = pending.then(operation).catch(() => publish({ state: "error", message: "storage" }));
   return pending;
 }
 
-async function save({ enabled, hostname, target }: TailnetPreferences) {
-  const result = await runAtomCommand(appAtomRegistry, saveMobilePreferences, {
-    tailnet: { enabled, hostname, target },
-  });
+async function save(config: TailnetPreferences) {
+  const result = await runAtomCommand(appAtomRegistry, saveMobilePreferences, { tailnet: config });
   if (!AsyncResult.isSuccess(result)) throw new Error("Could not save Tailscale preferences");
 }
 
-async function connect(config: TailnetPreferences, key?: string) {
-  if (!tailnet) return;
-  const { hostname, target } = config;
-  if (!tailnet.isValid(hostname, target)) return publish({ state: "error", message: "config" });
-  const saved = appAtomRegistry.get(tailnetPreferencesAtom);
-  if (!saved?.enabled || saved.target !== target || saved.hostname !== hostname) await save(config);
-  if (key) {
-    await SecureStore.setItemAsync(keyName, key, {
-      keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
-    });
-  }
-  const authKey = key || (await SecureStore.getItemAsync(keyName));
-  hasPendingKey = Boolean(authKey);
-  await tailnet.start({ hostname, target, localPort: port, ...(authKey ? { authKey } : {}) });
-  publish(tailnet.getStatus());
-}
-
-// A previous version saved the target before pairing, even for non-T3 ports.
-async function pairedTarget() {
-  const target = appAtomRegistry.get(tailnetPreferencesAtom)?.target;
-  if (!target) return "";
-  const owner = await Effect.runPromise(
-    AtomRegistry.toStream(appAtomRegistry, tailnetEnvironmentAtom).pipe(
+async function readyBindings() {
+  const current = appAtomRegistry.get(bindingsAtom);
+  if (current) return current;
+  const result = await Effect.runPromise(
+    AtomRegistry.toStream(appAtomRegistry, bindingsAtom).pipe(
       Stream.filter((value) => value !== undefined),
       Stream.runHead,
       Effect.timeoutOption("10 seconds"),
       Effect.map(Option.flatten),
     ),
   );
-  if (Option.isNone(owner)) return undefined;
-  return owner.value ? target : "";
+  if (Option.isNone(result)) throw new Error("Environment catalog unavailable");
+  return result.value;
 }
 
-export function releaseUnpairedRoute(target: string) {
-  return enqueue(async () => {
-    const saved = appAtomRegistry.get(tailnetPreferencesAtom);
-    if (
-      !saved?.enabled ||
-      target !== saved.target ||
-      appAtomRegistry.get(tailnetEnvironmentAtom) !== null
+async function configure(config: TailnetPreferences, bindings: readonly Binding[], key?: string) {
+  if (!tailnet) return;
+  const { enabled, hostname } = config;
+  if (!tailnet.isValidHostname(hostname)) return publish({ state: "error", message: "config" });
+  const routes = config.routes.filter(
+    ({ target, localPort }) =>
+      pairing.has(target) || bindings.some((item) => item.localPort === localPort),
+  );
+  const saved = appAtomRegistry.get(tailnetPreferencesAtom);
+  if (
+    saved?.enabled !== enabled ||
+    saved.hostname !== hostname ||
+    saved.routes.length !== routes.length ||
+    routes.some(
+      (route, i) =>
+        route.localPort !== saved.routes[i]?.localPort || route.target !== saved.routes[i]?.target,
     )
-      return;
-    if (tailnet?.getStatus().state === "running") await connect({ ...saved, target: "" });
+  ) {
+    await save({ enabled, hostname, routes });
+  }
+  if (!enabled) return;
+  const active = routes.filter(
+    ({ target, localPort }) =>
+      pairing.has(target) || bindings.some((item) => item.localPort === localPort && item.enabled),
+  );
+  if (key) {
+    await SecureStore.setItemAsync(keyName, key, {
+      keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
+    });
+  }
+  const state = tailnet.getStatus().state;
+  const authKey =
+    key || (state === "off" || state === "error" ? await SecureStore.getItemAsync(keyName) : null);
+  if (authKey) hasPendingKey = true;
+  await tailnet.start({ hostname, routes: active, ...(authKey ? { authKey } : {}) });
+  publish(tailnet.getStatus());
+}
+
+async function refreshBindings() {
+  const saved = appAtomRegistry.get(tailnetPreferencesAtom);
+  const bindings = appAtomRegistry.get(bindingsAtom);
+  if (!saved || !bindings) return;
+  await configure(saved, bindings);
+}
+
+export function finishTailnetPairing(target: string, paired: boolean) {
+  return enqueue(async () => {
+    const count = pairing.get(target) ?? 0;
+    if (count > 1) pairing.set(target, count - 1);
+    else pairing.delete(target);
+    // A successful registration can reach the catalog stream just after the command returns.
+    if (!paired) await refreshBindings();
   });
 }
 
 export function startTailnet(hostname: string, authKey: string) {
   return enqueue(async () => {
-    const target = await pairedTarget();
-    if (target === undefined) return publish({ state: "error", message: "storage" });
-    await connect({ enabled: true, hostname: hostname.trim(), target }, authKey.trim());
+    const bindings = await readyBindings();
+    const routes = appAtomRegistry.get(tailnetPreferencesAtom)?.routes ?? [];
+    await configure({ enabled: true, hostname: hostname.trim(), routes }, bindings, authKey.trim());
   });
 }
 
-export async function prepareTailnetRoute(target: string, authKey: string): Promise<TailnetStatus> {
-  // Never redirect a saved environment's authenticated sockets to a different machine.
-  const bound = await pairedTarget();
-  if (bound === undefined) return { state: "error", message: "storage" };
-  if (bound && target !== bound) return { state: "error", message: "otherMac" };
-  const hostname = appAtomRegistry.get(tailnetPreferencesAtom)?.hostname ?? "t3-iphone";
-  await enqueue(() => connect({ enabled: true, hostname, target }, authKey.trim()));
+type PairingStatus =
+  | Exclude<TailnetStatus, { state: "running" }>
+  | { state: "running"; localUrl: string };
+
+export async function prepareTailnetRoute(target: string, authKey: string): Promise<PairingStatus> {
+  await enqueue(async () => {
+    const bindings = await readyBindings();
+    const saved = appAtomRegistry.get(tailnetPreferencesAtom);
+    const hostname = saved?.hostname ?? "t3-iphone";
+    const routes = saved?.routes ?? [];
+    const route = allocateTailnetRoute(
+      routes,
+      bindings.map((item) => item.localPort),
+      target,
+    );
+    if (!route) return publish({ state: "error", message: "portInUse" });
+    pairing.set(target, (pairing.get(target) ?? 0) + 1);
+    await configure(
+      {
+        enabled: true,
+        hostname,
+        routes: routes.includes(route) ? routes : [...routes, route],
+      },
+      bindings,
+      authKey.trim(),
+    );
+  });
   const result = await Effect.runPromise(
     AtomRegistry.toStream(appAtomRegistry, tailnetStatusAtom).pipe(
-      Stream.filter(
-        (s) => s.state !== "starting" && (s.state !== "running" || s.target !== undefined),
-      ),
+      Stream.map((status): PairingStatus | null => {
+        if (status.state === "starting") return null;
+        if (status.state !== "running") return status;
+        const route = status.routes.find((item) => item.target === target);
+        if (route?.routeError) return { state: "error", message: route.routeError };
+        return route?.localUrl ? { state: "running", localUrl: route.localUrl } : null;
+      }),
+      Stream.filter((value) => value !== null),
       Stream.runHead,
       Effect.timeoutOption("60 seconds"),
       Effect.map(Option.flatten),
     ),
   );
-  const current = Option.getOrNull(result);
-  if (!current || (current.state === "running" && current.target !== target)) {
-    return { state: "error", message: "unreachable" };
-  }
-  return current.state === "running" && current.routeError
-    ? { state: "error", message: current.routeError }
-    : current;
+  return Option.getOrElse(result, () => ({ state: "error" as const, message: "unreachable" }));
 }
 
 export function stopTailnet(reset = false) {
@@ -212,11 +277,8 @@ export function installTailnet() {
   if (!tailnet) return () => {};
   let disposed = false;
   const unmountStartup = appAtomRegistry.mount(startupAtom);
-  let previousOwner = appAtomRegistry.get(tailnetEnvironmentAtom);
-  const unsubscribe = appAtomRegistry.subscribe(tailnetEnvironmentAtom, (owner) => {
-    const target = appAtomRegistry.get(tailnetPreferencesAtom)?.target;
-    if (previousOwner && owner === null && target) void releaseUnpairedRoute(target);
-    previousOwner = owner;
+  const unsubscribe = appAtomRegistry.subscribe(bindingsAtom, (bindings) => {
+    if (bindings) void enqueue(refreshBindings);
   });
   const subscription = tailnet.addListener("status", (status) => {
     publish(status);
@@ -236,10 +298,8 @@ export function installTailnet() {
     if (disposed) return;
     if (stored.tailnet?.enabled) {
       if (tailnet?.getStatus().state === "off") publish({ state: "starting" });
-      const paired = await pairedTarget();
-      if (disposed) return;
-      if (paired === undefined) return publish({ state: "error", message: "storage" });
-      await connect({ ...stored.tailnet, target: paired });
+      const bindings = await readyBindings();
+      if (!disposed) await configure(stored.tailnet, bindings);
     }
   });
   return () => {
@@ -267,15 +327,17 @@ export function tailnetMessage(status: TailnetStatus) {
         case "config":
           return msg`Use letters, numbers or hyphens for the device name.`;
         case "portInUse":
-          return msg`Local port 43773 is in use. Close the app using it and retry.`;
+          return msg`The local port is in use. Close the app using it and retry.`;
         case "refused":
           return msg`Your Mac refused the connection. Check the port and enable network access in T3 Code.`;
         case "unreachable":
           return msg`Can't reach your Mac. Check that it's online and allows this device on Tailscale.`;
         case "busy":
           return msg`Too many connections. Wait a moment and retry.`;
-        case "otherMac":
-          return msg`Built-in Tailscale is already paired with another address. Remove that route before changing computers.`;
+        case "peer":
+          return msg`This computer was not found on your tailnet. Check its Tailscale address.`;
+        case "tls":
+          return msg`Could not verify the HTTPS connection. Check the Tailscale address and port.`;
         case "storage":
           return msg`Couldn't access saved settings. Unlock this device and retry.`;
         default:

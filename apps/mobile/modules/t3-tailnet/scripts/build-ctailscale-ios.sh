@@ -4,7 +4,8 @@ set -euo pipefail
 
 revision=6e39932dde8ba75d13a79281cb0792d78e74e79f
 sha256=ee54d7092a359d473e4b325a3fb1a58e426e0cde636d8daa6644b1afcd957ae9
-destination="$(cd "$(dirname "$0")/../ios" && pwd)/CTailscale.xcframework"
+scripts="$(cd "$(dirname "$0")" && pwd)"
+destination="$scripts/../ios/CTailscale.xcframework"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
@@ -14,7 +15,10 @@ echo "$sha256  source.tar.gz" | shasum -a 256 --check
 tar -xzf source.tar.gz
 cd "libtailscale-$revision"
 mkdir -p headers device simulator
-cp tailscale.h headers/
+cp "$scripts/t3dial.go" .
+sed '/^extern int tailscale_dial(/a\
+extern int t3_tailnet_dial(tailscale sd, const char* target, tailscale_conn* conn_out);
+' tailscale.h > headers/tailscale.h
 echo 'module CTailscale { header "tailscale.h" export * }' > headers/module.modulemap
 
 # Let iOS choose the route, including when another VPN supplies synthetic DNS answers.

@@ -8,25 +8,55 @@ import UIKit
 final class TailnetNode {
   static let shared = TailnetNode()
 
-  struct Config: Equatable {
-    let hostname: String
+  struct Route: Hashable {
     let target: String
+    let localPort: UInt16
+
+    var localUrl: String { "http://127.0.0.1:\(localPort)" }
 
     var isValid: Bool {
-      guard hostname.wholeMatch(of: #/[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?/#) != nil else { return false }
-      if target.isEmpty { return true }
-      let parts = target.split(separator: ":", omittingEmptySubsequences: false)
-      guard parts.count == 2, let address = IPv4Address(String(parts[0])),
-            address.rawValue.map(String.init).joined(separator: ".") == parts[0],
-            address.rawValue[0] == 100, (64...127).contains(address.rawValue[1]),
-            let port = UInt16(parts[1]), port > 0, String(port) == parts[1] else { return false }
-      return true
+      guard (43773...49151).contains(localPort) else { return false }
+      let secure = target.hasPrefix("https://")
+      let address = secure ? target.dropFirst(8) : target[...]
+      let parts = address.split(separator: ":", omittingEmptySubsequences: false)
+      guard parts.count == 2, let port = UInt16(parts[1]), port > 0, String(port) == parts[1] else { return false }
+      if secure {
+        return parts[0].wholeMatch(of: #/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){2}ts\.net/#) != nil
+      }
+      guard let ip = IPv4Address(String(parts[0])) else { return false }
+      return ip.rawValue.map(String.init).joined(separator: ".") == parts[0]
+        && ip.rawValue[0] == 100 && (64...127).contains(ip.rawValue[1])
+    }
+  }
+
+  struct Config: Equatable {
+    let hostname: String
+    let routes: [Route]
+
+    var isValid: Bool {
+      hostname.wholeMatch(of: #/[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?/#) != nil
+        && routes.allSatisfy(\.isValid)
+        && Set(routes.map(\.target)).count == routes.count
+        && Set(routes.map(\.localPort)).count == routes.count
+    }
+  }
+
+  struct RouteStatus: Equatable {
+    let route: Route
+    var ready = false
+    var error: String?
+
+    var event: [String: Any] {
+      var result: [String: Any] = ["target": route.target, "localPort": Int(route.localPort)]
+      if ready { result["localUrl"] = route.localUrl }
+      if let error { result["routeError"] = error }
+      return result
     }
   }
 
   enum Status: Equatable {
     case off, starting, needsApproval, needsKey
-    case running(String, target: String? = nil, routeError: String? = nil)
+    case running(String, [RouteStatus])
     case error(String)
 
     var isRunning: Bool {
@@ -34,20 +64,14 @@ final class TailnetNode {
       return false
     }
 
-    var event: [String: String] {
+    var event: [String: Any] {
       switch self {
       case .off: return ["state": "off"]
       case .starting: return ["state": "starting"]
       case .needsApproval: return ["state": "needsApproval"]
       case .needsKey: return ["state": "needsKey"]
-      case let .running(ip, target, routeError):
-        var result = ["state": "running", "ip": ip]
-        if let target {
-          result["target"] = target
-          if let routeError { result["routeError"] = routeError }
-          else { result["localUrl"] = TailnetForwarder.localUrl }
-        }
-        return result
+      case let .running(ip, routes):
+        return ["state": "running", "ip": ip, "routes": routes.map(\.event)]
       case let .error(message): return ["state": "error", "message": message]
       }
     }
@@ -59,12 +83,12 @@ final class TailnetNode {
   private var handle: Int32?
   private var configuration: Config?
   private var pathMonitor: NWPathMonitor?
-  private var notifyOnReady = false
-  private var forwarder: TailnetForwarder?
+  private var wakeOnReady = Set<Route>()
+  private var forwarders: [Route: TailnetForwarder] = [:]
   private let directory = URL.applicationSupportDirectory.appending(path: "t3-tailnet", directoryHint: .isDirectory)
-  private var observer: ((Status) -> Void)?
+  private var observer: ((Status, String?) -> Void)?
 
-  func observe(_ observer: @escaping (Status) -> Void) {
+  func observe(_ observer: @escaping (Status, String?) -> Void) {
     lock.withLock { self.observer = observer }
   }
 
@@ -74,27 +98,29 @@ final class TailnetNode {
 
   func getStatus() -> Status { lock.withLock { status } }
 
-  private func publish(_ value: Status) {
-    let notify = lock.withLock { () -> ((Status) -> Void)? in
-      let wake = notifyOnReady && value.isRunning
-      if wake { notifyOnReady = false }
-      guard wake || value != status else { return nil }
+  private func publish(_ value: Status, readyOrigin: String? = nil) {
+    let notify = lock.withLock { () -> ((Status, String?) -> Void)? in
+      guard readyOrigin != nil || value != status else { return nil }
       status = value
       return observer
     }
-    notify?(value)
+    notify?(value, readyOrigin)
   }
 
   func start(_ config: Config, authKey: String?, done: @escaping () -> Void) {
     queue.async { [self] in
       defer { done() }
       guard config.isValid else { return publish(.error("config")) }
-      if authKey == nil, config.hostname == configuration?.hostname, let handle,
-         case let .running(ip, _, error) = getStatus() {
-        if config == configuration, error == nil { return }
+      if authKey == nil, config.hostname == configuration?.hostname, let handle {
         configuration = config
-        setForwarder(handle, config: config, ip: ip)
-        return
+        switch getStatus() {
+        case let .running(ip, routes):
+          reconcile(handle, config: config, ip: ip, previous: routes)
+          return
+        case .starting, .needsApproval:
+          return
+        default: break
+        }
       }
       boot(config, authKey: authKey)
     }
@@ -137,7 +163,7 @@ final class TailnetNode {
           shutdown()
           return publish(needsKey ? .needsKey : .error("start"))
         }
-        nodeReady(node, config: config)
+        nodeReady(node)
       }
     }
     pollLogin(node, hasKey: authKey != nil, began: .now())
@@ -178,47 +204,78 @@ final class TailnetNode {
     return backend.BackendState
   }
 
-  private func nodeReady(_ node: Int32, config: Config) {
+  private func nodeReady(_ node: Int32) {
+    guard let config = configuration else { return }
     var ips = [CChar](repeating: 0, count: 256)
     guard tailscale_getips(node, &ips, ips.count) == 0,
           let ip = String(cString: ips).split(separator: ",").first else {
       shutdown()
       return publish(.error("start"))
     }
-    setForwarder(node, config: config, ip: String(ip))
+    reconcile(node, config: config, ip: String(ip), previous: [])
   }
 
-  // Joining the tailnet is global. Only an environment paired through it needs a listener.
-  private func setForwarder(_ node: Int32, config: Config, ip: String) {
-    stopForwarder()
-    publish(.running(ip))
-    guard !config.target.isEmpty else { return }
-    let monitor = NWPathMonitor()
-    let listener = TailnetForwarder(node: node, target: config.target) { [weak self, weak monitor] error in
-      self?.queue.async { [weak self, weak monitor] in
-        guard let self, let monitor, self.pathMonitor === monitor else { return }
-        // A cached map reports Running before the control server can reject this device.
-        if error != nil {
-          switch self.backendState(node) {
-          case "NeedsLogin":
-            self.shutdown()
-            return self.publish(.needsKey)
-          case "NeedsMachineAuth":
-            return self.publish(.needsApproval)
-          default: break
-          }
-        }
-        self.publish(.running(ip, target: config.target, routeError: error))
-      }
+  // Keep the node and all unchanged listeners alive when one environment joins or leaves.
+  private func reconcile(_ node: Int32, config: Config, ip: String, previous: [RouteStatus]) {
+    let desired = Set(config.routes)
+    for route in forwarders.keys where !desired.contains(route) {
+      forwarders.removeValue(forKey: route)?.stop()
+      wakeOnReady.remove(route)
     }
-    forwarder = listener
+    let old = Dictionary(uniqueKeysWithValues: previous.map { ($0.route, $0) })
+    let routes = config.routes.map { route in
+      if let previous = old[route], previous.ready { return previous }
+      return RouteStatus(route: route)
+    }
+    publish(.running(ip, routes))
+    if routes.isEmpty {
+      pathMonitor?.cancel()
+      pathMonitor = nil
+      return
+    }
+    for state in routes {
+      let route = state.route
+      if let existing = forwarders[route] {
+        if old[route]?.error != nil { existing.listen(recheck: true) }
+        continue
+      }
+      let listener = TailnetForwarder(node: node, route: route) { [weak self] source, error in
+        self?.queue.async { [weak self] in
+          guard let self, self.forwarders[route] === source else { return }
+          self.routeChanged(node, route: route, error: error)
+        }
+      }
+      forwarders[route] = listener
+      listener.listen()
+    }
+    guard pathMonitor == nil else { return }
+    let monitor = NWPathMonitor()
     pathMonitor = monitor
     monitor.pathUpdateHandler = { [weak self, weak monitor] path in
       guard let self, let monitor, self.pathMonitor === monitor, path.status == .satisfied else { return }
-      self.forwarder?.listen()
+      for listener in self.forwarders.values { listener.listen(recheck: true) }
     }
-    listener.listen()
     monitor.start(queue: queue)
+  }
+
+  private func routeChanged(_ node: Int32, route: Route, error: String?) {
+    guard case let .running(ip, previous) = getStatus(),
+          let index = previous.firstIndex(where: { $0.route == route }) else { return }
+    // A cached map reports Running before the control server can reject this device.
+    if error != nil {
+      switch backendState(node) {
+      case "NeedsLogin":
+        shutdown()
+        return publish(.needsKey)
+      case "NeedsMachineAuth":
+        return publish(.needsApproval)
+      default: break
+      }
+    }
+    let wake = wakeOnReady.remove(route) != nil || !previous[index].ready
+    var routes = previous
+    routes[index] = RouteStatus(route: route, ready: error == nil, error: error)
+    publish(.running(ip, routes), readyOrigin: wake && error == nil ? route.localUrl : nil)
   }
 
   func foreground() {
@@ -226,9 +283,8 @@ final class TailnetNode {
       guard let config = configuration, let handle, getStatus().isRunning else { return }
       switch backendState(handle) {
       case "Running":
-        guard let forwarder else { return }
-        notifyOnReady = true
-        forwarder.listen(recheck: true)
+        wakeOnReady.formUnion(forwarders.keys)
+        for listener in forwarders.values { listener.listen(recheck: true) }
       case "NeedsLogin":
         shutdown()
         publish(.needsKey)
@@ -256,16 +312,12 @@ final class TailnetNode {
     try FileManager.default.removeItem(at: cache)
   }
 
-  private func stopForwarder() {
+  private func shutdown() {
     pathMonitor?.cancel()
     pathMonitor = nil
-    notifyOnReady = false
-    forwarder?.stop()
-    forwarder = nil
-  }
-
-  private func shutdown() {
-    stopForwarder()
+    wakeOnReady.removeAll()
+    for listener in forwarders.values { listener.stop() }
+    forwarders.removeAll()
     configuration = nil
     guard let handle else { return }
     #if os(iOS)

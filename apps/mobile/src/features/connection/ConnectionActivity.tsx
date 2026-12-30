@@ -1,3 +1,4 @@
+import { tailnetTarget } from "@t3tools/client-runtime/connection/tailnet";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import {
@@ -32,7 +33,7 @@ import { workspaceConnections } from "../../state/workspace";
 import { visibleNotificationThread } from "../agent-awareness/notificationNavigation";
 import { encodeThreadDeepLink } from "../agent-awareness/notificationPayload";
 import { selectWorkspaceDetail } from "../layout/workspace/workspace-detail-selection";
-import { isTailnetRoute } from "./tailnet";
+import { tailnetPreferencesAtom } from "./tailnet";
 
 function activityRow(thread: EnvironmentThreadShell, get: <T>(atom: Atom.Atom<T>) => T) {
   const { environmentId, projectId, id: threadId } = thread;
@@ -85,7 +86,10 @@ const activityAtom = Atom.make((get) => {
     hosts,
     liveCount: live.size,
     host: host?.environmentLabel,
-    tailnet: isTailnetRoute(prepared?.httpBaseUrl ?? host?.displayUrl ?? null),
+    tailnet: !!tailnetTarget(
+      get(tailnetPreferencesAtom),
+      prepared?.httpBaseUrl ?? host?.displayUrl ?? null,
+    ),
     relay: prepared ? prepared.target._tag === "RelayConnectionTarget" : host?.isRelayManaged,
     rows: active.map((thread) => activityRow(thread, get)),
     recent: recent.map((thread) => activityRow(thread, get)),

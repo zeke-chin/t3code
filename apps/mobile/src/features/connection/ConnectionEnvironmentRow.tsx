@@ -1,7 +1,8 @@
+import { tailnetTarget } from "@t3tools/client-runtime/connection/tailnet";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { msg, useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
-import { isTailnetRoute, tailnetPreferencesAtom } from "./tailnet";
+import { tailnetPreferencesAtom } from "./tailnet";
 import { ConnectionTraceId } from "./ConnectionTraceId";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { hasSavedBearerRoute, hostFreezeNotice } from "@t3tools/client-runtime/connection";
@@ -68,7 +69,7 @@ export function ConnectionEnvironmentRow(props: {
   const gt = useGT();
   const m = useMessages();
   const tailnetSettings = useAtomValue(tailnetPreferencesAtom);
-  const embedded = isTailnetRoute(props.environment.displayUrl) && !!tailnetSettings?.target;
+  const embedded = tailnetTarget(tailnetSettings, props.environment.displayUrl);
   const [localUrl, setLocalUrl] = useState(props.environment.displayUrl);
   const url = props.draftUrl ?? localUrl;
   const setUrl = (nextUrl: string) => {
@@ -119,11 +120,14 @@ export function ConnectionEnvironmentRow(props: {
     );
   };
 
+  const accessibleName = embedded
+    ? [props.environment.environmentLabel, embedded].join(", ")
+    : props.environment.environmentLabel;
   const toggleLabel = props.opensDetails
-    ? gt`Manage ${{ environment: props.environment.environmentLabel }}`
+    ? gt`Manage ${{ environment: accessibleName }}`
     : props.expanded
-      ? gt`Collapse details for ${{ environment: props.environment.environmentLabel }}`
-      : gt`Expand details for ${{ environment: props.environment.environmentLabel }}`;
+      ? gt`Collapse details for ${{ environment: accessibleName }}`
+      : gt`Expand details for ${{ environment: accessibleName }}`;
 
   return (
     <View className="bg-grouped-card">
@@ -159,9 +163,9 @@ export function ConnectionEnvironmentRow(props: {
             </Text>
           </View>
           {!props.environment.isRelayManaged && props.environment.displayUrl.trim() ? (
-            <Text className="text-xs text-foreground-muted" numberOfLines={embedded ? 2 : 1}>
+            <Text className="text-xs text-foreground-muted" numberOfLines={embedded ? 3 : 1}>
               {embedded
-                ? `${gt`Built-in Tailscale`} · ${tailnetSettings.target}`
+                ? `${gt`Built-in Tailscale`} · ${embedded.replace(/^https:\/\//u, "HTTPS\n")}`
                 : props.environment.displayUrl}
             </Text>
           ) : null}
@@ -209,8 +213,8 @@ export function ConnectionEnvironmentRow(props: {
             accessibilityRole="button"
             accessibilityLabel={
               props.environment.isPinned
-                ? gt`Unpin ${{ environment: props.environment.environmentLabel }}`
-                : gt`Pin ${{ environment: props.environment.environmentLabel }}`
+                ? gt`Unpin ${{ environment: accessibleName }}`
+                : gt`Pin ${{ environment: accessibleName }}`
             }
             accessibilityState={{ selected: props.environment.isPinned }}
             onPress={() =>
@@ -231,7 +235,7 @@ export function ConnectionEnvironmentRow(props: {
 
         {props.opensDetails ? <View className="h-6 w-px bg-icon-muted opacity-60" /> : null}
         <ThemedSwitch
-          accessibilityLabel={gt`Enable ${{ environment: props.environment.environmentLabel }}`}
+          accessibilityLabel={gt`Enable ${{ environment: accessibleName }}`}
           style={{ alignSelf: "center" }}
           disabled={unsupported && !canRetry}
           onValueChange={(next) => props.onSetEnabled(props.environment.environmentId, next)}

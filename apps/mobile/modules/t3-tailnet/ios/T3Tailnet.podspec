@@ -5,7 +5,7 @@ end
 Pod::Spec.new do |s|
   s.name = 'T3Tailnet'
   s.version = '1.0.0'
-  s.summary = 'Single-host Tailscale forwarding for T3 Code on iOS.'
+  s.summary = 'Shared Tailscale node with per-environment forwarding for T3 Code on iOS.'
   s.author = 'T3 Tools'
   s.homepage = 'https://t3tools.com'
   s.platform = :ios, '18.0'

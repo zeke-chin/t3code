@@ -68,6 +68,14 @@ describe("tailnetPairingTarget", () => {
     expect(tailnetPairingTarget("http://100.127.255.254:4900")).toBe("100.127.255.254:4900");
     expect(tailnetPairingTarget("http://100.100.1.2")).toBe("100.100.1.2:80");
   });
+  it("accepts Tailscale Serve URLs and keeps distinct HTTPS ports on one host", () => {
+    expect(tailnetPairingTarget("https://Mac.Example.ts.net/")).toBe(
+      "https://mac.example.ts.net:443",
+    );
+    expect(tailnetPairingTarget("https://mac.example.ts.net:8443")).toBe(
+      "https://mac.example.ts.net:8443",
+    );
+  });
   it.each([
     "",
     "127.0.0.1:43773",
@@ -77,6 +85,16 @@ describe("tailnetPairingTarget", () => {
     "100.64.1.2:0",
     "http://other@100.64.1.2:3773",
     "https://node.ts.net",
+    "https://mac.example.ts.net:65536",
+    "https://mac.example.ts.net:0",
+    "https://other@mac.example.ts.net:8443",
+    "https://mac.example.ts.net.evil.test",
+    "http://mac.example.ts.net:8443",
+    "https://mac.example.ts.net/path",
+    "https://mac.example.ts.net/?token=x",
+    "https://mac.example.ts.net/#token=x",
+    "100.64.256.100",
+    "100.64.01.2",
   ])("does not forward to %s", (input) => {
     expect(tailnetPairingTarget(input)).toBeNull();
   });
