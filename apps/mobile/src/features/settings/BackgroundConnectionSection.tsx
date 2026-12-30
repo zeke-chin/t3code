@@ -9,13 +9,13 @@ import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import {
-  activityModes,
   backgroundConnection,
   backgroundDurations,
   backgroundStatusAtom,
 } from "../../connection/background-connection";
 import { useVisibleSecondClock } from "../threads/use-visible-second-clock";
 import { SettingsSection } from "./components/SettingsSection";
+import { ConnectionActivityPreview } from "./ConnectionActivityPreview";
 
 function durationLabel(minutes: number) {
   if (minutes === 0) return msg("Until turned off");
@@ -114,6 +114,7 @@ export function BackgroundConnectionSection({
       <ListRow
         label={gt`Keep connected for`}
         detail={m(durationLabel(status.minutes))}
+        expanded={expanded === "duration"}
         onPress={() => setExpanded(expanded === "duration" ? null : "duration")}
       />
       {expanded === "duration"
@@ -132,6 +133,7 @@ export function BackgroundConnectionSection({
       <ListRow
         label={gt`Dynamic Island`}
         detail={modeLabels[status.activityMode]}
+        expanded={expanded === "activity"}
         description={
           status.activityFailed
             ? gt`Couldn’t start the Live Activity. Background connections still work.`
@@ -142,29 +144,12 @@ export function BackgroundConnectionSection({
         onPress={() => setExpanded(expanded === "activity" ? null : "activity")}
       />
       {expanded === "activity" ? (
-        <>
-          {activityModes.map((mode) => (
-            <ListChoiceRow
-              key={mode}
-              label={modeLabels[mode]}
-              description={
-                mode === "timer" && status.minutes === 0
-                  ? gt`Shows connection status without a time limit.`
-                  : undefined
-              }
-              selected={mode === status.activityMode}
-              onPress={() => run(connection.configureActivity(mode, status.activityTitles))}
-            />
-          ))}
-          <ListToggleRow
-            label={gt`Show thread titles when expanded`}
-            disabled={status.activityMode === "off"}
-            value={status.activityTitles}
-            onValueChange={(titles) =>
-              run(connection.configureActivity(status.activityMode, titles))
-            }
-          />
-        </>
+        <ConnectionActivityPreview
+          mode={status.activityMode}
+          minutes={status.minutes}
+          showTitles={status.activityTitles}
+          onConfigure={(mode, titles) => run(connection.configureActivity(mode, titles))}
+        />
       ) : null}
       {state === "denied" ||
       state === "restricted" ||

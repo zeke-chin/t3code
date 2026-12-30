@@ -12,6 +12,7 @@ export function ListRow(
     readonly tone?: "default" | "danger";
     /** Marks the row as the chosen option while it still navigates. */
     readonly selected?: boolean;
+    readonly expanded?: boolean;
   },
 ) {
   const rippleStyle = useResolveClassNames("bg-subtle-strong");
@@ -23,6 +24,7 @@ export function ListRow(
         .join(", ")}
       accessibilityState={{
         disabled: Boolean(props.disabled),
+        ...(props.expanded === undefined ? {} : { expanded: props.expanded }),
         ...(props.selected === undefined ? {} : { checked: props.selected }),
       }}
       disabled={props.disabled}
@@ -55,7 +57,7 @@ export function ListRow(
               </View>
             )}
             <SymbolView
-              name="chevron.right"
+              name={props.expanded ? "chevron.down" : "chevron.right"}
               size={16}
               tintColorClassName="accent-chevron"
               type="monochrome"
