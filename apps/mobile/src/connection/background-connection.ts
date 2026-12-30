@@ -1,3 +1,4 @@
+import type { ThreadActivityKind } from "@t3tools/client-runtime/state/thread-activity";
 import { setBackgroundUse } from "@t3tools/client-runtime/connection";
 import {
   enabledEnvironmentIds,
@@ -11,7 +12,16 @@ import { appAtomRegistry } from "../state/atom-registry";
 export const backgroundDurations = [15, 30, 60, 180, 0] as const;
 type DurationMinutes = (typeof backgroundDurations)[number];
 
+export const activityModes = ["status", "count", "timer", "off"] as const;
+export type ActivityMode = (typeof activityModes)[number];
+
 interface BackgroundStatus {
+  readonly activityMode: ActivityMode;
+  readonly activityTitles: boolean;
+  readonly activityEnabled: boolean;
+  readonly activityFailed: boolean;
+  readonly activityAlerts: readonly ThreadActivityKind[];
+  readonly activitySession?: string;
   readonly state:
     | "off"
     | "requesting"
@@ -31,6 +41,9 @@ interface BackgroundModule {
   start(): Promise<void>;
   stop(): Promise<void>;
   setDuration(minutes: DurationMinutes): Promise<void>;
+  configureActivity(mode: ActivityMode, titles: boolean): Promise<void>;
+  setActivityAlert(kind: ThreadActivityKind, enabled: boolean): Promise<void>;
+  updateActivity(json: string, session: string, titles: boolean, alert: boolean): Promise<void>;
   addListener(
     event: "backgroundConnectionStatus",
     listener: (status: BackgroundStatus) => void,

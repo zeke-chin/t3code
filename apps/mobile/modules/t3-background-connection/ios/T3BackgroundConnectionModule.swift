@@ -34,6 +34,25 @@ public final class T3BackgroundConnectionModule: Module {
       if self.available { self.session.setDuration(minutes) }
     }.runOnQueue(.main)
 
+    AsyncFunction("configureActivity") { (mode: String, titles: Bool) in
+      guard self.available else { return }
+      self.session.activity.configure(mode: mode, titles: titles)
+      self.session.report()
+    }.runOnQueue(.main)
+
+    AsyncFunction("setActivityAlert") { (kind: String, enabled: Bool) in
+      guard self.available else { return }
+      self.session.activity.setAlert(kind, enabled: enabled)
+      self.session.report()
+    }.runOnQueue(.main)
+
+    AsyncFunction("updateActivity") { (json: String, session: String, titles: Bool, alert: Bool) in
+      guard self.available else { return }
+      if try self.session.activity.update(json, session: session, titles: titles, alert: alert) {
+        self.session.report()
+      }
+    }.runOnQueue(.main)
+
     OnAppBecomesActive {
       if self.available { self.session.refresh() }
     }
@@ -59,6 +78,7 @@ private final class BackgroundConnection: NSObject, CLLocationManagerDelegate {
   private static let choices = [15, 30, 60, 180, 0]
 
   private(set) var state: State
+  let activity = ConnectionActivity()
   private var minutes: Int
   private var manager: CLLocationManager?
   private var started: ContinuousClock.Instant?
@@ -86,8 +106,11 @@ private final class BackgroundConnection: NSObject, CLLocationManagerDelegate {
     return Double(remaining.seconds) + Double(remaining.attoseconds) / 1e18
   }
 
-  private func report() {
-    var status: [String: Any] = ["state": state.rawValue, "minutes": minutes]
+  func report() {
+    if state == .active { activity.refresh(remaining: remainingSeconds) }
+    var status = activity.settings
+    status["state"] = state.rawValue
+    status["minutes"] = minutes
     if let remainingSeconds {
       status["expiresAtMs"] = (Date().timeIntervalSince1970 + remainingSeconds) * 1000
     }
@@ -164,6 +187,7 @@ private final class BackgroundConnection: NSObject, CLLocationManagerDelegate {
       state = .active
       started = .now
       UserDefaults.standard.set(true, forKey: Self.runningKey)
+      activity.start { [weak self] in self?.finish(.off) }
       manager.startUpdatingLocation()
       scheduleExpiry()
     @unknown default: finish(.failed)
@@ -171,6 +195,7 @@ private final class BackgroundConnection: NSObject, CLLocationManagerDelegate {
   }
 
   func invalidate() {
+    activity.finish()
     expiry?.cancel()
     expiry = nil
     started = nil
