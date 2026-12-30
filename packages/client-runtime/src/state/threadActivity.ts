@@ -1,8 +1,9 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { scopedThreadKey } from "../environment/scoped.ts";
 import type { EnvironmentShellState } from "./environmentShells.ts";
-import type { EnvironmentThreadShell } from "./models.ts";
-import { isThreadWorking, sortWorkingThreadsBySend } from "./threadInbox.ts";
+import { resolveThreadWorkingStartedAt, type EnvironmentThreadShell } from "./models.ts";
+import { isThreadWorking } from "./threadInbox.ts";
+import { toSortableTimestamp } from "./threadSort.ts";
 import { resolveThreadRequest } from "./threadStatus.ts";
 
 export const threadActivityKinds = ["completed", "approval", "input", "failed"] as const;
@@ -150,13 +151,58 @@ export function createThreadActivityTracker() {
   };
 }
 
-/** User requests come before running threads, preserving the working shelf order within each group. */
-export function activeThreadsByAttention(threads: readonly EnvironmentThreadShell[]) {
-  const waiting: EnvironmentThreadShell[] = [];
-  const working: EnvironmentThreadShell[] = [];
+type TimedThread = { readonly thread: EnvironmentThreadShell; readonly at: number };
+
+function newestFirst(a: TimedThread, b: TimedThread) {
+  return (
+    b.at - a.at ||
+    a.thread.id.localeCompare(b.thread.id) ||
+    a.thread.environmentId.localeCompare(b.thread.environmentId)
+  );
+}
+
+export function activityStartedAt(thread: EnvironmentThreadShell) {
+  return (
+    resolveThreadWorkingStartedAt(thread) ??
+    thread.latestRun?.startedAt ??
+    thread.latestRun?.requestedAt
+  );
+}
+
+/** Rank by the time of the request, run start or completion within each group. */
+export function selectActivityThreads(
+  threads: readonly EnvironmentThreadShell[],
+  showRecent: boolean,
+) {
+  const waiting: TimedThread[] = [];
+  const working: TimedThread[] = [];
+  const recent: TimedThread[] = [];
   for (const thread of threads) {
-    if (resolveThreadRequest(thread)) waiting.push(thread);
-    else if (isThreadWorking(thread)) working.push(thread);
+    const run = thread.latestRun;
+    if (resolveThreadRequest(thread)) {
+      const request = thread.source?.pendingRuntimeRequest;
+      const at = Math.max(
+        request?.createdAt?.epochMilliseconds ?? 0,
+        toSortableTimestamp(thread.pendingUserInputAt ?? undefined) ?? 0,
+      );
+      waiting.push({ thread, at: at || toSortableTimestamp(thread.updatedAt) || 0 });
+    } else if (isThreadWorking(thread)) {
+      const start = activityStartedAt(thread) ?? thread.latestUserAuthoredMessageAt;
+      working.push({ thread, at: toSortableTimestamp(start ?? thread.createdAt) ?? 0 });
+    } else if (showRecent && run?.status === "completed" && !thread.source?.latestRunQuiet) {
+      const at =
+        thread.source?.latestRunCompletedAt?.epochMilliseconds ??
+        toSortableTimestamp(run.completedAt ?? undefined);
+      if (at === null || (recent[2] && at < recent[2].at)) continue;
+      recent.push({ thread, at });
+      recent.sort(newestFirst);
+      if (recent.length > 3) recent.pop();
+    }
   }
-  return [...sortWorkingThreadsBySend(waiting), ...sortWorkingThreadsBySend(working)];
+  return {
+    active: [...waiting.sort(newestFirst), ...working.sort(newestFirst)].map(
+      ({ thread }) => thread,
+    ),
+    recent: recent.map(({ thread }) => thread),
+  };
 }

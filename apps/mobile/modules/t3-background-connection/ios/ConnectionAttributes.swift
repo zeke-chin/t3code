@@ -32,6 +32,7 @@ struct ConnectionAttributes: ActivityAttributes {
     let count: Int
     let summary: String
     let labels: Labels
+    var highlight: Row?
     var rows: [Row]
   }
 
