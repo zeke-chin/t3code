@@ -59,7 +59,6 @@ export function SettingsTailnetRouteScreen() {
 
 function TailnetForm({ saved }: { readonly saved: TailnetPreferences | undefined }) {
   const gt = useGT();
-  const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const barOverlap = useBarOverlap();
   const status = useAtomValue(tailnetStatusAtom);
@@ -157,15 +156,7 @@ function TailnetForm({ saved }: { readonly saved: TailnetPreferences | undefined
               />
             ) : null}
           </SettingsSection>
-          {status.state === "running" ? (
-            <Button
-              fullWidth
-              tone="primary"
-              icon="plus"
-              label={gt`Add environment`}
-              onPress={() => navigation.navigate("SettingsEnvironmentNew", { mode: "tailnet" })}
-            />
-          ) : editable ? (
+          {editable ? (
             <Button
               fullWidth
               tone="primary"
