@@ -10,9 +10,11 @@ public final class ConnectionActivity {
   private static let modeKey = "t3.backgroundConnection.activityMode"
   private static let alertsKey = "t3.backgroundConnection.alerts"
   private static let titlesKey = "t3.backgroundConnection.activityTitles"
+  private static let recentKey = "t3.backgroundConnection.activityRecent"
 
   private var mode = ConnectionAttributes.Mode(rawValue: UserDefaults.standard.string(forKey: modeKey) ?? "") ?? .status
   private var showTitles = UserDefaults.standard.object(forKey: titlesKey) as? Bool ?? true
+  private var showRecent = UserDefaults.standard.object(forKey: recentKey) as? Bool ?? true
   private var alerts = Set(
     UserDefaults.standard.stringArray(forKey: alertsKey) ?? ConnectionAttributes.Event.allCases.map(\.rawValue)
   )
@@ -38,6 +40,7 @@ public final class ConnectionActivity {
     var result: [String: Any] = [
       "activityMode": mode.rawValue,
       "activityTitles": showTitles,
+      "activityRecent": showRecent,
       "activityAlerts": alerts.sorted(),
       "activityEnabled": ActivityAuthorizationInfo().areActivitiesEnabled,
       "activityFailed": failed,
@@ -52,7 +55,7 @@ public final class ConnectionActivity {
     Self.current = self
   }
 
-  func configure(mode choice: String, titles: Bool) {
+  func configure(mode choice: String, titles: Bool, recent: Bool) {
     guard let next = ConnectionAttributes.Mode(rawValue: choice) else { return }
     if next == .off {
       snapshot = nil
@@ -60,11 +63,15 @@ public final class ConnectionActivity {
     } else if showTitles && !titles {
       // Remove private content even if the app backgrounds before JS republishes.
       snapshot?.rows.removeAll()
+      snapshot?.highlight = nil
+      pendingAlert = nil
     }
     mode = next
     showTitles = titles
+    showRecent = recent
     UserDefaults.standard.set(mode.rawValue, forKey: Self.modeKey)
     UserDefaults.standard.set(titles, forKey: Self.titlesKey)
+    UserDefaults.standard.set(recent, forKey: Self.recentKey)
     failed = false
     render()
   }
@@ -87,7 +94,7 @@ public final class ConnectionActivity {
     guard id == session, mode != .off, titles == showTitles else { return false }
     let wasFailed = failed
     snapshot = try JSONDecoder().decode(ConnectionAttributes.Snapshot.self, from: Data(json.utf8))
-    if alert, card != nil, !confirming, let row = snapshot?.rows.first,
+    if alert, card != nil, !confirming, let row = snapshot?.highlight,
        let kind = row.event, alerts.contains(kind.rawValue) {
       pendingAlert = row.path
     }
@@ -104,6 +111,7 @@ public final class ConnectionActivity {
     var state = ConnectionAttributes.ContentState(
       snapshot: snapshot, mode: mode, deadline: deadline, confirming: confirming
     )
+    if !showRecent { state.snapshot.rows.removeAll { $0.event == .completed } }
     // Leave room for attributes and ActivityKit's envelope under its 4 KB limit.
     while (try? JSONEncoder().encode(state).count) ?? Int.max > 3600 {
       guard !state.snapshot.rows.isEmpty else { return }
@@ -124,7 +132,7 @@ public final class ConnectionActivity {
         self.pendingAlert = nil
         var alert: AlertConfiguration?
         if let target, !state.confirming,
-           let row = state.snapshot.rows.first(where: { $0.path == target }),
+           let row = state.snapshot.highlight, row.path == target,
            let kind = row.event, self.alerts.contains(kind.rawValue), let label = row.attention {
           let body = self.showTitles ? row.title : label
           alert = AlertConfiguration(title: "T3 Code · \(label)", body: "\(body)", sound: .default)

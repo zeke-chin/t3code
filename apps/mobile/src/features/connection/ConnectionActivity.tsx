@@ -1,8 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import {
-  activeThreadsByAttention,
+  activityStartedAt,
   createThreadActivityTracker,
+  selectActivityThreads,
   type ThreadActivity,
   type ThreadActivityKind,
 } from "@t3tools/client-runtime/state/thread-activity";
@@ -41,7 +42,7 @@ function activityRow(thread: EnvironmentThreadShell, get: <T>(atom: Atom.Atom<T>
     title: thread.title,
     project: get(environmentProjects.projectAtom({ environmentId, projectId }))?.title ?? "",
     request: resolveThreadRequest(thread),
-    startedAt: thread.latestRun?.startedAt ?? thread.latestRun?.requestedAt,
+    startedAt: activityStartedAt(thread),
   };
 }
 
@@ -71,11 +72,12 @@ const activityAtom = Atom.make((get) => {
     ? Option.getOrNull(get(environmentSession.preparedConnectionValueAtom(host.environmentId)))
     : null;
   const threads = get(environmentThreadShells.navigationThreadShellsAtom);
-  const rows = activeThreadsByAttention(
+  const { active, recent } = selectActivityThreads(
     threads.filter((thread) =>
       live.size > 0 ? live.has(thread.environmentId) : phase !== "connecting",
     ),
-  ).map((thread) => activityRow(thread, get));
+    live.size > 0 && get(backgroundStatusAtom)?.activityRecent === true,
+  );
   return {
     phase,
     live,
@@ -85,7 +87,8 @@ const activityAtom = Atom.make((get) => {
     host: host?.environmentLabel,
     tailnet: isTailnetRoute(prepared?.httpBaseUrl ?? host?.displayUrl ?? null),
     relay: prepared ? prepared.target._tag === "RelayConnectionTarget" : host?.isRelayManaged,
-    rows,
+    rows: active.map((thread) => activityRow(thread, get)),
+    recent: recent.map((thread) => activityRow(thread, get)),
   } as const;
 }).pipe(Atom.withLabel("mobile:background-activity"));
 
@@ -138,19 +141,52 @@ function snapshot(
 ) {
   const { rows, phase, hosts, liveCount } = model;
   const status = statusLabel(model, m);
-  const prominent = highlights.map(({ thread, kind }) => ({
-    ...activityRow(thread, (atom) => appAtomRegistry.get(atom)),
-    event: kind,
-  }));
-  const visible: Array<Model["rows"][number] & { event?: ThreadActivityKind }> = [
-    ...prominent,
-    ...rows.filter(
-      (row) =>
-        !prominent.some(
-          (item) => item.threadId === row.threadId && item.environmentId === row.environmentId,
-        ),
-    ),
-  ];
+  const encode = (row: Model["rows"][number], index: number, event?: ThreadActivityKind) => {
+    const path = encodeThreadDeepLink(row);
+    if (!path || path.length > 512) return null;
+    const number = index + 1;
+    const title = titles && row.title.trim() ? row.title : m(msg`Thread ${{ number }}`);
+    return {
+      path,
+      title: compactText(title, 56),
+      project: compactText(row.project || m(msg("No project")), 64),
+      event,
+      attention: event ? eventLabel(event, m) : attentionLabel(row.request, m),
+      startedAt: !event && row.startedAt ? Date.parse(row.startedAt) / 1000 : null,
+    };
+  };
+  const visible = [];
+  const limit = liveCount > 0 ? 3 : 2;
+  for (const row of rows) {
+    if (visible.length === limit) break;
+    const item = encode(
+      row,
+      visible.length,
+      row.request === "approval" || row.request === "input" ? row.request : undefined,
+    );
+    if (item) visible.push(item);
+  }
+  // A new alert can belong to a thread outside the three displayed rows.
+  const latest = highlights[0];
+  const highlight = latest
+    ? encode(
+        activityRow(latest.thread, (atom) => appAtomRegistry.get(atom)),
+        0,
+        latest.kind,
+      )
+    : null;
+  if (
+    highlight?.event === "failed" &&
+    visible.length < limit &&
+    !visible.some((row) => row.path === highlight.path)
+  ) {
+    visible.push(highlight);
+  }
+  for (const row of model.recent) {
+    if (visible.length === limit) break;
+    const item = encode(row, visible.length, "completed");
+    if (item) visible.push(item);
+  }
   const count = rows.length;
   const total = hosts.length;
   return JSON.stringify({
@@ -171,11 +207,13 @@ function snapshot(
             : m(msg("Direct")),
     message: phase === "connected" || phase === "partial" ? m(msg("No active threads")) : status,
     summary:
-      liveCount > 0
-        ? m(
-            msg`${plural({ count }, { one: part`${{ count }} active thread`, other: part`${{ count }} active threads` })}`,
-          )
-        : m(msg("Last synced")),
+      count === 0 && model.recent.length > 0
+        ? m(msg("Recently completed"))
+        : liveCount > 0
+          ? m(
+              msg`${plural({ count }, { one: part`${{ count }} active thread`, other: part`${{ count }} active threads` })}`,
+            )
+          : m(msg("Last synced")),
     labels: {
       stop: m(msg("End keep-alive")),
       confirm: m(msg("End the background connection?")),
@@ -183,23 +221,8 @@ function snapshot(
       cancel: m(msg("Cancel")),
       stale: m(msg("Last synced")),
     },
-    rows: visible.slice(0, liveCount > 0 ? 3 : 2).flatMap((row, index) => {
-      const event = row.event;
-      const path = encodeThreadDeepLink(row);
-      if (!path || path.length > 512) return [];
-      const number = index + 1;
-      const title = titles && row.title.trim() ? row.title : m(msg`Thread ${{ number }}`);
-      return [
-        {
-          path,
-          title: compactText(title, 56),
-          project: compactText(row.project || m(msg("No project")), 64),
-          event,
-          attention: event ? eventLabel(event, m) : attentionLabel(row.request, m),
-          startedAt: row.startedAt ? Date.parse(row.startedAt) / 1000 : null,
-        },
-      ];
-    }),
+    highlight,
+    rows: visible,
   });
 }
 
@@ -263,12 +286,14 @@ export function BackgroundThreadsScreen() {
   const navigation = useNavigation();
   const model = useAtomValue(activityAtom);
   const m = useMessages();
+  const showRecent = model.rows.length === 0 && model.recent.length > 0;
+  const rows = showRecent ? model.recent : model.rows;
   const subtitle =
     model.liveCount === 0 && model.rows.length > 0 ? m(msg("Last synced")) : statusLabel(model, m);
   return (
     <View className="flex-1 bg-sheet">
       <SheetHeader
-        title={m(msg("Active threads"))}
+        title={showRecent ? m(msg("Recently completed")) : m(msg("Active threads"))}
         subtitle={subtitle}
         onClose={() => navigation.goBack()}
       />
@@ -276,12 +301,12 @@ export function BackgroundThreadsScreen() {
         contentInsetAdjustmentBehavior="automatic"
         contentContainerClassName="gap-2 p-4"
       >
-        {model.rows.length === 0 ? (
+        {rows.length === 0 ? (
           <AppText className="p-6 text-center text-foreground-muted">
             {model.liveCount ? m(msg("No active threads")) : subtitle}
           </AppText>
         ) : null}
-        {model.rows.map((row) => {
+        {rows.map((row) => {
           const { environmentId, threadId } = row;
           const host = model.hosts.find((entry) => entry.environmentId === environmentId);
           const attention = model.liveCount > 0 ? attentionLabel(row.request, m) : null;

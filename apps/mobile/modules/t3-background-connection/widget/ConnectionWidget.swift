@@ -80,7 +80,7 @@ struct ConnectionWidget: Widget {
 private extension ActivityViewContext where Attributes == ConnectionAttributes {
   var highlight: ConnectionAttributes.Row? {
     guard !isStale, !state.confirming else { return nil }
-    return state.snapshot.rows.first { $0.event != nil }
+    return state.snapshot.highlight
   }
 
   var tint: Color {
@@ -255,7 +255,7 @@ private struct Footer: View {
       if !snapshot.route.isEmpty {
         Text(verbatim: snapshot.route).foregroundStyle(.secondary)
       }
-      if !context.isStale && snapshot.count > 0 {
+      if !context.isStale && (snapshot.count > 0 || snapshot.rows.contains { $0.event == .completed }) {
         Link(destination: threadsURL) {
           HStack(spacing: 4) {
             Text(verbatim: snapshot.summary)

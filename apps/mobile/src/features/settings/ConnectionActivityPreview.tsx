@@ -6,8 +6,6 @@ import Svg, { Defs, LinearGradient, Path, Rect, Stop } from "react-native-svg";
 import { T3Wordmark } from "../../components/T3Wordmark";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText } from "../../components/ui/AppText";
-import { IconButton } from "../../components/ui/IconButton";
-import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import {
@@ -19,7 +17,6 @@ import {
 type Display = Exclude<ActivityMode, "off">;
 const sampleTimes = { 0: null, 15: "14:32", 30: "29:32", 60: "44:32", 180: "2:44:32" };
 const sampleHost = "MacBook Pro";
-type Phase = "connecting" | "connected" | "reconnecting";
 
 function Wallpaper({ children }: { readonly children: ReactNode }) {
   return (
@@ -84,75 +81,56 @@ function PreviewText({
   );
 }
 
-function SampleCount({
-  count,
-  onChange,
-}: {
-  readonly count: number;
-  readonly onChange: (count: number) => void;
-}) {
-  const gt = useGT();
-  const label = gt`Working threads`;
-  return (
-    <ListRowLayout
-      label={label}
-      accessory={
-        <View className="flex-row items-center rounded-xl bg-subtle">
-          <IconButton
-            icon="minus"
-            accessibilityLabel={gt`Decrease ${{ label }}`}
-            disabled={count === 0}
-            onPress={() => onChange(count - 1)}
-          />
-          <AppText
-            accessibilityLiveRegion="polite"
-            textRole="body"
-            className="min-w-6 text-center font-t3-medium tabular-nums"
-          >
-            {count}
-          </AppText>
-          <IconButton
-            icon="plus"
-            accessibilityLabel={gt`Increase ${{ label }}`}
-            disabled={count === 99}
-            onPress={() => onChange(count + 1)}
-          />
-        </View>
-      }
-    />
-  );
-}
-
 function SampleThreads({
-  count,
-  connected,
+  showRecent,
   showTitles,
 }: {
-  readonly count: number;
-  readonly connected: boolean;
+  readonly showRecent: boolean;
   readonly showTitles: boolean;
 }) {
   const gt = useGT();
   const sampleLabel = gt`Sample data`;
+  const elapsed = 8;
   const samples = [
-    { project: "t3code", title: gt`Speed up Tailscale startup`, color: "#4077da", badge: null },
-    { project: "ai-sales", title: gt`Sync Shopify orders`, color: "#c47a42", badge: "S" },
-    { project: "cc-runtime", title: gt`Fix reconnect retries`, color: "#298a79", badge: "C" },
+    {
+      project: "t3code",
+      title: gt`Speed up Tailscale startup`,
+      color: "#c47a42",
+      badge: null,
+      label: gt`Needs approval`,
+      tint: "#ffb453",
+    },
+    {
+      project: "ai-sales",
+      title: gt`Sync Shopify orders`,
+      color: "#4077da",
+      badge: "S",
+      label: gt`${{ elapsed }} min`,
+      tint: "#bcbcc4",
+    },
+    {
+      project: "cc-runtime",
+      title: gt`Fix reconnect retries`,
+      color: "#298a79",
+      badge: "C",
+      label: gt`Completed`,
+      tint: "#70e6b7",
+    },
   ];
   return (
     <View>
-      {samples.slice(0, count).map((sample, index) => {
+      {samples.slice(0, showRecent ? 3 : 2).map((sample, index) => {
         const number = index + 1;
         const title = showTitles ? sample.title : gt`Thread ${{ number }}`;
-        const elapsed = number * 4;
-        const time = gt`${{ elapsed }} min`;
         return (
           <Pressable
             key={sample.project}
             accessibilityRole="button"
-            accessibilityLabel={`${title}, ${sample.project}, ${time}`}
+            accessibilityLabel={`${title}, ${sample.project}, ${sample.label}`}
             className="min-h-9 flex-row items-center gap-1.5 active:opacity-60"
-            onPress={() => Alert.alert(title, `${sample.project} · ${time}\n${sampleLabel}`)}
+            onPress={() =>
+              Alert.alert(title, `${sample.project} · ${sample.label}\n${sampleLabel}`)
+            }
           >
             <View
               className="size-4 items-center justify-center rounded-[4px]"
@@ -180,11 +158,9 @@ function SampleThreads({
                 </PreviewText>
               </View>
             </View>
-            {connected ? (
-              <PreviewText size={11} color="#bcbcc4">
-                {time}
-              </PreviewText>
-            ) : null}
+            <PreviewText size={11} color={sample.tint}>
+              {sample.label}
+            </PreviewText>
           </Pressable>
         );
       })}
@@ -196,16 +172,17 @@ export function ConnectionActivityPreview({
   mode,
   minutes,
   showTitles,
+  showRecent,
   onConfigure,
 }: {
   readonly mode: ActivityMode;
   readonly minutes: (typeof backgroundDurations)[number];
   readonly showTitles: boolean;
-  readonly onConfigure: (mode: ActivityMode, titles: boolean) => void;
+  readonly showRecent: boolean;
+  readonly onConfigure: (mode: ActivityMode, titles: boolean, recent: boolean) => void;
 }) {
   const gt = useGT();
-  const [phase, setPhase] = useState<Phase>("connected");
-  const [count, setCount] = useState(3);
+  const count = 2;
   const [location, setLocation] = useState(false);
   const [ended, setEnded] = useState(false);
   const [previousMode, setPreviousMode] = useState<Display>("status");
@@ -215,23 +192,12 @@ export function ConnectionActivityPreview({
       value={mode !== "off"}
       onValueChange={(enabled) => {
         if (mode !== "off") setPreviousMode(mode);
-        onConfigure(enabled ? previousMode : "off", showTitles);
+        onConfigure(enabled ? previousMode : "off", showTitles, showRecent);
       }}
     />
   );
   if (mode === "off") return visibility;
 
-  const reset = () => {
-    setPhase("connected");
-    setCount(3);
-    setLocation(false);
-    setEnded(false);
-  };
-  const phases = [
-    { value: "connecting", label: gt`Connecting` },
-    { value: "connected", label: gt`Connected` },
-    { value: "reconnecting", label: gt`Reconnecting` },
-  ] as const;
   const compactLabels = {
     status: gt({ context: "Dynamic Island compact display" })`Status`,
     count: gt`Thread count`,
@@ -240,27 +206,20 @@ export function ConnectionActivityPreview({
   const modes = activityModes
     .filter((value) => value !== "off")
     .map((value) => ({ value, label: compactLabels[value] }));
-  const connected = phase === "connected";
-  const status = phases.find((p) => p.value === phase)?.label;
-  const tint = connected ? "#70e6b7" : "#ffb453";
+  const tint = "#70e6b7";
   const countdown = sampleTimes[minutes];
   const summary = gt`${plural({ count }, { one: part`${{ count }} active thread`, other: part`${{ count }} active threads` })}`;
   const sampleLabel = gt`Sample data`;
   const resetLabel = gt`Reset preview`;
   const phaseMark = (
     <View className="min-w-0 shrink flex-row items-center gap-1">
-      {connected ? (
-        <View className="size-1.5 rounded-full" style={{ backgroundColor: tint }} />
-      ) : (
-        <SymbolView name="arrow.clockwise" size={12} tintColor={tint} />
-      )}
-      <PreviewText color={tint}>{status}</PreviewText>
+      <View className="size-1.5 rounded-full" style={{ backgroundColor: tint }} />
+      <PreviewText color={tint}>{gt`Connected`}</PreviewText>
     </View>
   );
   const select = (choice: Display) => {
     setEnded(false);
-    setPhase("connected");
-    onConfigure(choice, showTitles);
+    onConfigure(choice, showTitles, showRecent);
   };
   const cycle = () => {
     const next = modes.findIndex((item) => item.value === mode) + 1;
@@ -295,7 +254,7 @@ export function ConnectionActivityPreview({
                     {ended ? null : (
                       <>
                         <T3Wordmark height={13} color="white" />
-                        {connected && mode === "count" ? (
+                        {mode === "count" ? (
                           <View className="flex-row items-center gap-1">
                             <SymbolView
                               name="bubble.left.and.bubble.right"
@@ -304,7 +263,7 @@ export function ConnectionActivityPreview({
                             />
                             <PreviewText color={tint}>{count}</PreviewText>
                           </View>
-                        ) : connected && mode === "timer" && countdown ? (
+                        ) : mode === "timer" && countdown ? (
                           <PreviewText color={tint}>{countdown}</PreviewText>
                         ) : (
                           phaseMark
@@ -347,7 +306,7 @@ export function ConnectionActivityPreview({
               {ended ? (
                 <Pressable
                   accessibilityRole="button"
-                  onPress={reset}
+                  onPress={() => setEnded(false)}
                   className="min-h-24 items-center justify-center gap-2"
                 >
                   <PreviewText color="#afafba">{gt`Preview ended`}</PreviewText>
@@ -367,24 +326,14 @@ export function ConnectionActivityPreview({
                       <PreviewText color="#e4e4eb">{sampleHost}</PreviewText>
                     </View>
                   </View>
-                  {count === 0 || phase === "connecting" ? (
-                    <View className="min-h-16 items-center justify-center">
-                      <PreviewText color="#b4b5bf">
-                        {connected ? gt`No active threads` : status}
-                      </PreviewText>
-                    </View>
-                  ) : (
-                    <SampleThreads count={count} connected={connected} showTitles={showTitles} />
-                  )}
+                  <SampleThreads showRecent={showRecent} showTitles={showTitles} />
                   <View className="flex-row items-center gap-1.5 border-t border-white/15 pt-2">
                     <PreviewText size={10} color="#c4c4ce">
                       Tailscale
                     </PreviewText>
-                    {count > 0 && phase !== "connecting" ? (
-                      <PreviewText size={11} color="#a1c4ff">
-                        {connected ? summary : gt`Last synced`}
-                      </PreviewText>
-                    ) : null}
+                    <PreviewText size={11} color="#a1c4ff">
+                      {summary}
+                    </PreviewText>
                     {countdown ? (
                       <View className="flex-row items-center gap-0.5">
                         <SymbolView name="timer" size={11} tintColor="#bdbdc6" />
@@ -424,46 +373,15 @@ export function ConnectionActivityPreview({
       <ListToggleRow
         label={gt`Hide thread titles`}
         value={!showTitles}
-        onValueChange={(hide) => onConfigure(mode, !hide)}
+        onValueChange={(hide) => onConfigure(mode, !hide, showRecent)}
+      />
+      <ListToggleRow
+        label={gt`Show recently completed tasks`}
+        description={gt`Show up to three tasks, prioritizing requests and work in progress.`}
+        value={showRecent}
+        onValueChange={(recent) => onConfigure(mode, showTitles, recent)}
       />
       {visibility}
-      <View className="mx-4 flex-row items-center justify-between border-t border-border-subtle">
-        <AppText textRole="footnote" className="shrink text-foreground-muted">
-          {sampleLabel}
-        </AppText>
-        <Pressable
-          accessibilityRole="button"
-          onPress={reset}
-          className="min-h-11 shrink flex-row items-center gap-1 active:opacity-60"
-        >
-          <SymbolView name="arrow.clockwise" size={14} tintColorClassName="accent-primary-text" />
-          <AppText textRole="footnote" className="shrink text-primary-text">
-            {resetLabel}
-          </AppText>
-        </Pressable>
-      </View>
-      <View className="gap-2 px-4">
-        <AppText
-          textRole="footnote"
-          className="font-t3-medium"
-        >{gt`Simulate connection state`}</AppText>
-        <SegmentedControl
-          variant="card"
-          options={phases}
-          selected={phase}
-          onSelect={(next) => {
-            setPhase(next);
-            setEnded(false);
-          }}
-        />
-      </View>
-      <SampleCount
-        count={count}
-        onChange={(next) => {
-          setCount(next);
-          setEnded(false);
-        }}
-      />
       <ListToggleRow
         label={gt`Simulate the location arrow`}
         value={location}

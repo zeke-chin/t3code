@@ -34,9 +34,9 @@ public final class T3BackgroundConnectionModule: Module {
       if self.available { self.session.setDuration(minutes) }
     }.runOnQueue(.main)
 
-    AsyncFunction("configureActivity") { (mode: String, titles: Bool) in
+    AsyncFunction("configureActivity") { (mode: String, titles: Bool, recent: Bool) in
       guard self.available else { return }
-      self.session.activity.configure(mode: mode, titles: titles)
+      self.session.activity.configure(mode: mode, titles: titles, recent: recent)
       self.session.report()
     }.runOnQueue(.main)
 

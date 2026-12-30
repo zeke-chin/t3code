@@ -148,7 +148,10 @@ export function BackgroundConnectionSection({
           mode={status.activityMode}
           minutes={status.minutes}
           showTitles={status.activityTitles}
-          onConfigure={(mode, titles) => run(connection.configureActivity(mode, titles))}
+          showRecent={status.activityRecent}
+          onConfigure={(mode, titles, recent) =>
+            run(connection.configureActivity(mode, titles, recent))
+          }
         />
       ) : null}
       {state === "denied" ||

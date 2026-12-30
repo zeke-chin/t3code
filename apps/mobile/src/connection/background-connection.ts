@@ -19,6 +19,7 @@ export type ActivityMode = (typeof activityModes)[number];
 interface BackgroundStatus {
   readonly activityMode: ActivityMode;
   readonly activityTitles: boolean;
+  readonly activityRecent: boolean;
   readonly activityEnabled: boolean;
   readonly activityFailed: boolean;
   readonly activityAlerts: readonly ThreadActivityKind[];
@@ -42,7 +43,7 @@ interface BackgroundModule {
   start(): Promise<void>;
   stop(): Promise<void>;
   setDuration(minutes: DurationMinutes): Promise<void>;
-  configureActivity(mode: ActivityMode, titles: boolean): Promise<void>;
+  configureActivity(mode: ActivityMode, titles: boolean, recent: boolean): Promise<void>;
   setActivityAlert(kind: ThreadActivityKind, enabled: boolean): Promise<void>;
   updateActivity(json: string, session: string, titles: boolean, alert: boolean): Promise<void>;
   addListener(
