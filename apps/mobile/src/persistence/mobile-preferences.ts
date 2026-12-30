@@ -1,3 +1,7 @@
+import {
+  readTailnetPreferences,
+  type TailnetPreferences,
+} from "@t3tools/client-runtime/connection/tailnet";
 import { ThreadSwipePreferences } from "@t3tools/client-runtime/state/thread-list";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { IssueInvolvement, IssueListSort, IssueListState } from "@t3tools/contracts/issue";
@@ -128,13 +132,7 @@ const ThreadProject = Schema.Struct({
 });
 const isThreadProject = Schema.is(ThreadProject);
 
-const TailnetPreferences = Schema.Struct({
-  enabled: Schema.Boolean,
-  hostname: Schema.String,
-  target: Schema.String,
-});
-export type TailnetPreferences = typeof TailnetPreferences.Type;
-const isTailnetPreferences = Schema.is(TailnetPreferences);
+export type { TailnetPreferences } from "@t3tools/client-runtime/connection/tailnet";
 
 export interface Preferences {
   readonly tailnet?: TailnetPreferences;
@@ -385,10 +383,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.pullRequestMergeMethod = parsed.pullRequestMergeMethod;
   }
 
-  if (isTailnetPreferences(parsed.tailnet)) {
-    const { enabled, hostname, target } = parsed.tailnet;
-    preferences.tailnet = { enabled, hostname, target };
-  }
+  const tailnet = readTailnetPreferences(parsed.tailnet);
+  if (tailnet) preferences.tailnet = tailnet;
   if (typeof parsed.liveActivitiesEnabled === "boolean") {
     preferences.liveActivitiesEnabled = parsed.liveActivitiesEnabled;
   }

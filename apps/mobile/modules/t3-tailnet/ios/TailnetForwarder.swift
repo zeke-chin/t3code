@@ -4,8 +4,7 @@ import Network
 
 /// One listener, one fixed peer. All listener and pipe state belongs to the I/O queue.
 final class TailnetForwarder {
-  static let port: UInt16 = 43773
-  static let localUrl = "http://127.0.0.1:\(port)"
+  let route: TailnetNode.Route
 
   // A timed-out C call can outlive both its local socket and the node that started it.
   private static let dials: OperationQueue = {
@@ -30,15 +29,14 @@ final class TailnetForwarder {
 
   private let queue = DispatchQueue(label: "com.t3tools.tailnet.forwarder")
   private let node: Int32
-  private let target: String
-  private let onStatus: (String?) -> Void
+  private let onStatus: (TailnetForwarder, String?) -> Void
   private var listener: NWListener?
   private var pending: [UUID: Pending] = [:]
   private var pipes: [UUID: TailnetPipe] = [:]
 
-  init(node: Int32, target: String, onStatus: @escaping (String?) -> Void) {
+  init(node: Int32, route: TailnetNode.Route, onStatus: @escaping (TailnetForwarder, String?) -> Void) {
     self.node = node
-    self.target = target
+    self.route = route
     self.onStatus = onStatus
   }
 
@@ -52,10 +50,10 @@ final class TailnetForwarder {
       listener?.cancel()
       let parameters = NWParameters.tcp
       parameters.requiredLocalEndpoint = .hostPort(
-        host: "127.0.0.1", port: NWEndpoint.Port(rawValue: Self.port)!
+        host: "127.0.0.1", port: NWEndpoint.Port(rawValue: route.localPort)!
       )
       guard let next = try? NWListener(using: parameters) else {
-        return onStatus("listener")
+        return onStatus(self, "listener")
       }
       listener = next
       next.stateUpdateHandler = { [weak self, weak next] state in
@@ -63,7 +61,7 @@ final class TailnetForwarder {
         switch state {
         case .ready: self.dial(nil)
         case .failed(let error):
-          self.onStatus(error == .posix(.EADDRINUSE) ? "portInUse" : "listener")
+          self.onStatus(self, error == .posix(.EADDRINUSE) ? "portInUse" : "listener")
         default: break
         }
       }
@@ -88,9 +86,10 @@ final class TailnetForwarder {
 
   // A probe (no local connection) distinguishes an online node from a reachable Mac before pairing.
   private func dial(_ connection: NWConnection?) {
+    if connection == nil, pending.values.contains(where: { $0.local == nil }) { return }
     guard pending.count < 64, pipes.count + pending.count < 128 else {
       connection?.cancel()
-      return onStatus("busy")
+      return onStatus(self, "busy")
     }
     let id = UUID()
     let deadline = DispatchSource.makeTimerSource(flags: .strict, queue: queue)
@@ -98,43 +97,43 @@ final class TailnetForwarder {
     deadline.setEventHandler { [weak self] in
       guard let self, let expired = self.pending.removeValue(forKey: id) else { return }
       expired.cancel()
-      self.onStatus("unreachable")
+      self.onStatus(self, "unreachable")
     }
-    let operation = BlockOperation { [weak self, node, target, queue] in
+    let operation = BlockOperation { [weak self, node, route, queue] in
       var fd: Int32 = -1
-      let result = tailscale_dial(node, "tcp", target, &fd)
-      let failure = result == 0 ? nil : Self.dialFailure(node)
+      let result = t3_tailnet_dial(node, route.target, &fd)
       queue.async { [weak self, fd] in
         guard let self, let dial = self.pending.removeValue(forKey: id) else {
           if result == 0 { Darwin.close(fd) }
           return
         }
         dial.deadline.cancel()
-        if let failure {
+        if result != 0 {
           dial.local?.cancel()
-          return self.onStatus(failure)
+          let failure = switch result {
+          case ECONNREFUSED: "refused"
+          case EACCES: "tls"
+          case ENOENT: "peer"
+          case EMFILE: "busy"
+          default: "unreachable"
+          }
+          return self.onStatus(self, failure)
         }
         guard let local = dial.local else {
           Darwin.close(fd)
-          return self.onStatus(nil)
+          return self.onStatus(self, nil)
         }
         let pipe = TailnetPipe(local: local, fd: fd, queue: queue) { [weak self] in
           self?.pipes[id] = nil
         }
         self.pipes[id] = pipe
         pipe.start()
-        self.onStatus(nil)
+        self.onStatus(self, nil)
       }
     }
     pending[id] = Pending(local: connection, operation: operation, deadline: deadline)
     deadline.activate()
     Self.dials.addOperation(operation)
-  }
-
-  private static func dialFailure(_ node: Int32) -> String {
-    var error = [CChar](repeating: 0, count: 512)
-    tailscale_errmsg(node, &error, error.count)
-    return String(cString: error).contains("refused") ? "refused" : "unreachable"
   }
 }
 

@@ -1,4 +1,4 @@
-import { isSharedAddressSpaceHost } from "@t3tools/shared/hostClassification";
+export { tailnetPairingTarget } from "@t3tools/client-runtime/connection/tailnet";
 import { readHostedPairingRequest } from "@t3tools/shared/remote";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react-native";
@@ -104,28 +104,4 @@ export function extractPairingUrlFromQrPayload(payload: string): string {
   } catch {}
 
   return trimmed;
-}
-
-// A bare Tailscale IP is shorthand for T3's default port. A link always carries its own port.
-export function tailnetPairingTarget(address: string): string | null {
-  const value = address.trim();
-  const hasScheme = value.includes("://");
-  try {
-    const url = new URL(hasScheme ? value : `http://${value}`);
-    if (
-      url.protocol !== "http:" ||
-      url.username ||
-      url.password ||
-      !isSharedAddressSpaceHost(url.hostname) ||
-      url.port === "0" ||
-      url.search ||
-      url.hash ||
-      url.pathname !== "/"
-    )
-      return null;
-    const port = url.port || (hasScheme || value.includes(":") ? "80" : "3773");
-    return `${url.hostname}:${port}`;
-  } catch {
-    return null;
-  }
 }

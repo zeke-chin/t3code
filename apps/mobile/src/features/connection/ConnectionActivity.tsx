@@ -1,3 +1,4 @@
+import { tailnetTarget } from "@t3tools/client-runtime/connection/tailnet";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import {
@@ -32,7 +33,7 @@ import { workspaceConnections } from "../../state/workspace";
 import { visibleNotificationThread } from "../agent-awareness/notificationNavigation";
 import { encodeThreadDeepLink } from "../agent-awareness/notificationPayload";
 import { selectWorkspaceDetail } from "../layout/workspace/workspace-detail-selection";
-import { isTailnetRoute } from "./tailnet";
+import { tailnetPreferencesAtom } from "./tailnet";
 
 function activityRow(thread: EnvironmentThreadShell, get: <T>(atom: Atom.Atom<T>) => T) {
   const { environmentId, projectId, id: threadId } = thread;
@@ -72,7 +73,7 @@ const activityAtom = Atom.make((get) => {
     ? Option.getOrNull(get(environmentSession.preparedConnectionValueAtom(host.environmentId)))
     : null;
   const threads = get(environmentThreadShells.navigationThreadShellsAtom);
-  const { active, recent } = selectActivityThreads(
+  const { active, recent, waitingCount } = selectActivityThreads(
     threads.filter((thread) =>
       live.size > 0 ? live.has(thread.environmentId) : phase !== "connecting",
     ),
@@ -85,8 +86,12 @@ const activityAtom = Atom.make((get) => {
     hosts,
     liveCount: live.size,
     host: host?.environmentLabel,
-    tailnet: isTailnetRoute(prepared?.httpBaseUrl ?? host?.displayUrl ?? null),
+    tailnet: !!tailnetTarget(
+      get(tailnetPreferencesAtom),
+      prepared?.httpBaseUrl ?? host?.displayUrl ?? null,
+    ),
     relay: prepared ? prepared.target._tag === "RelayConnectionTarget" : host?.isRelayManaged,
+    waitingCount,
     rows: active.map((thread) => activityRow(thread, get)),
     recent: recent.map((thread) => activityRow(thread, get)),
   } as const;
@@ -193,6 +198,7 @@ function snapshot(
     phase,
     status,
     count,
+    waitingCount: model.waitingCount,
     host: compactText(
       model.host ?? (total === 0 ? "T3 Code" : m(msg`${{ liveCount }} of ${{ total }} online`)),
       32,
@@ -220,6 +226,8 @@ function snapshot(
       continued: m(msg("Tasks on your computer will keep running.")),
       cancel: m(msg("Cancel")),
       stale: m(msg("Last synced")),
+      working: m(msg("Working")),
+      waiting: m(msg("Needs attention")),
     },
     highlight,
     rows: visible,

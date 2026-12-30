@@ -77,8 +77,8 @@ const layerWakeups = Wakeups.layer({
         Effect.acquireRelease(
           Effect.sync(() =>
             tailnet?.addListener("status", (status) => {
-              if (status.state === "running" && status.localUrl) {
-                Queue.offerUnsafe(queue, { _tag: "loopback-ready", origin: status.localUrl });
+              if (status.state === "running" && status.readyOrigin) {
+                Queue.offerUnsafe(queue, { _tag: "loopback-ready", origin: status.readyOrigin });
               }
             }),
           ),

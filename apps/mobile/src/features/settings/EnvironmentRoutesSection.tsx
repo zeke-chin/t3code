@@ -1,3 +1,4 @@
+import { tailnetTarget } from "@t3tools/client-runtime/connection/tailnet";
 import { useGT, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
@@ -38,7 +39,7 @@ import { cn } from "../../lib/cn";
 import { environmentPresentations } from "../../state/presentation";
 import { environmentSession } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { isTailnetRoute, tailnetPreferencesAtom } from "../connection/tailnet";
+import { tailnetPreferencesAtom } from "../connection/tailnet";
 import { connectionTone } from "../connection/connectionTone";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { SessionPermissions } from "./access/SessionPermissions";
@@ -248,8 +249,8 @@ function RouteRow(props: {
   const messages = useMessages();
   const { route, lifted, offset } = props;
   const pairing = props.pairingRouteId === connectionRouteId(route.target);
-  const target = useAtomValue(tailnetPreferencesAtom)?.target;
-  const embedded = isTailnetRoute(connectionRouteAddress(route)) && !!target;
+  const target = tailnetTarget(useAtomValue(tailnetPreferencesAtom), connectionRouteAddress(route));
+  const embedded = target !== undefined;
   const label = embedded ? gt`Built-in Tailscale` : connectionRouteLabelText(route, messages);
   const address = embedded ? target : connectionRouteAddress(route);
   const refusedHint =

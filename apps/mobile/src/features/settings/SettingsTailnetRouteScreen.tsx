@@ -23,7 +23,6 @@ import {
   tailnetMessage,
   tailnetStatusAtom,
 } from "../connection/tailnet";
-import { BackgroundConnectionSection } from "./BackgroundConnectionSection";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 
@@ -59,33 +58,33 @@ export function SettingsTailnetRouteScreen() {
 
 function TailnetForm({ saved }: { readonly saved: TailnetPreferences | undefined }) {
   const gt = useGT();
-  const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const barOverlap = useBarOverlap();
   const status = useAtomValue(tailnetStatusAtom);
   const description = useMessages()(tailnetMessage(status));
   const [hostname, setHostname] = useState(saved?.hostname ?? "t3-iphone");
   const [key, setKey] = useState("");
-  const [saving, setSaving] = useState(false);
-  const enabled = saved?.enabled === true || status.state !== "off";
+  const [pendingEnabled, setPendingEnabled] = useState<boolean | null>(null);
+  const saving = pendingEnabled !== null;
+  const enabled = pendingEnabled ?? (saved?.enabled === true || status.state !== "off");
   const editable =
     status.state === "off" || status.state === "needsKey" || status.state === "error";
   const canConnect = hostname.trim() !== "" && (status.state !== "needsKey" || key.trim() !== "");
 
   const connect = async () => {
     if (saving || !canConnect) return;
-    setSaving(true);
+    setPendingEnabled(true);
     setKey("");
     await startTailnet(hostname, key);
-    setSaving(false);
+    setPendingEnabled(null);
   };
 
   const disconnect = async (reset: boolean) => {
-    setSaving(true);
+    setPendingEnabled(false);
     setKey("");
     setHostname(saved?.hostname ?? "t3-iphone");
     await stopTailnet(reset);
-    setSaving(false);
+    setPendingEnabled(null);
   };
 
   const reset = () => {
@@ -111,7 +110,14 @@ function TailnetForm({ saved }: { readonly saved: TailnetPreferences | undefined
         paddingBottom: Math.max(insets.bottom, 18) + 18,
       }}
     >
-      <SettingsSection problem={status.state === "error" ? description : undefined}>
+      <SettingsSection
+        problem={status.state === "error" ? description : undefined}
+        footer={
+          status.state === "running"
+            ? gt`Each environment pairs separately. This switch controls all built-in Tailscale connections.`
+            : undefined
+        }
+      >
         <ListToggleRow
           label={gt`Use built-in Tailscale`}
           value={enabled}
@@ -123,8 +129,6 @@ function TailnetForm({ saved }: { readonly saved: TailnetPreferences | undefined
           }}
         />
       </SettingsSection>
-
-      <BackgroundConnectionSection />
 
       {enabled ? (
         <>
@@ -157,15 +161,7 @@ function TailnetForm({ saved }: { readonly saved: TailnetPreferences | undefined
               />
             ) : null}
           </SettingsSection>
-          {status.state === "running" ? (
-            <Button
-              fullWidth
-              tone="primary"
-              icon="plus"
-              label={gt`Add environment`}
-              onPress={() => navigation.navigate("SettingsEnvironmentNew", { mode: "tailnet" })}
-            />
-          ) : editable ? (
+          {editable ? (
             <Button
               fullWidth
               tone="primary"

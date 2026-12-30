@@ -116,6 +116,7 @@
     "./scheduled-task-model": "./src/scheduledTaskModel.ts",
     "./scheduled-task-worktree": "./src/scheduledTaskWorktree.ts",
     "./connection": "./src/connection/index.ts",
+    "./connection/tailnet": "./src/connection/tailnetRoutes.ts",
     "./authorization": "./src/authorization/index.ts",
     "./connect-device-notices": "./src/connectDeviceNotices.ts",
     "./host-pressure-dismissals": "./src/hostPressureDismissals.ts",

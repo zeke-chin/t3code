@@ -146,6 +146,38 @@ private struct Countdown: View {
   }
 }
 
+private struct CompactCounts: View {
+  let snapshot: ConnectionAttributes.Snapshot
+
+  var body: some View {
+    let waiting = snapshot.waitingCount ?? 0
+    let working = max(0, snapshot.count - waiting)
+    let both = working > 0 && waiting > 0
+    HStack(spacing: 4) {
+      if working > 0 || waiting == 0 {
+        metric("progress.indicator", working, snapshot.labels.working)
+      }
+      if waiting > 0 {
+        metric("hand.raised.fill", waiting, snapshot.labels.waiting)
+          .foregroundStyle(Color(red: 1, green: 0.77, blue: 0.41))
+      }
+    }
+    .font(.system(size: both && max(working, waiting) >= 10 ? 10 : 12, weight: .semibold))
+    .monospacedDigit()
+    .lineLimit(1)
+    .minimumScaleFactor(0.75)
+  }
+
+  private func metric(_ icon: String, _ value: Int, _ label: String?) -> some View {
+    HStack(spacing: 2) {
+      Image(systemName: icon)
+      Text(verbatim: value > 99 ? "99+" : String(value))
+    }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(Text(verbatim: label.map { "\($0) \(value)" } ?? snapshot.summary))
+  }
+}
+
 private struct Status: View {
   let context: Context
   var compact = false
@@ -155,8 +187,7 @@ private struct Status: View {
     let showMetric = compact && snapshot.phase == "connected" && !context.isStale
     HStack(spacing: 4) {
       if showMetric && state.mode == .count {
-        Image(systemName: "bubble.left.and.bubble.right.fill")
-        Text(verbatim: snapshot.count > 99 ? "99+" : String(snapshot.count))
+        CompactCounts(snapshot: snapshot)
       } else if showMetric && state.mode == .timer, let deadline = state.deadline {
         Countdown(deadline: deadline)
       } else {

@@ -10,6 +10,7 @@ const { Children, harness } = vi.hoisted(() => ({
     pendingConnectionError: null as string | null,
     connectPress: vi.fn(),
     prepareTailnet: vi.fn(),
+    finishTailnet: vi.fn(),
     clipboard: vi.fn(),
     scan: undefined as ((input: { data: string }) => void) | undefined,
     embedded: false,
@@ -48,7 +49,7 @@ vi.mock("@react-navigation/native", () => ({
 }));
 vi.mock("@effect/atom-react", () => ({
   useAtomValue: (atom: unknown) =>
-    atom === "status" ? { state: "running", ip: "100.80.0.1" } : null,
+    atom === "status" ? { state: "running", ip: "100.80.0.1", routes: [] } : null,
 }));
 vi.mock("expo-clipboard", () => ({ getStringAsync: harness.clipboard }));
 vi.mock("../../native/tailnet", () => ({
@@ -60,7 +61,7 @@ vi.mock("./tailnet", () => ({
   tailnetStatusAtom: "status",
   tailnetPreferencesAtom: "saved",
   prepareTailnetRoute: harness.prepareTailnet,
-  releaseUnpairedRoute: vi.fn(),
+  finishTailnetPairing: harness.finishTailnet,
   tailnetMessage: () => "Test error",
 }));
 vi.mock("../../components/ui/useBarInset", () => ({ useBarOverlap: () => 0 }));
@@ -247,17 +248,64 @@ it("takes the Tailscale address and code from one scan, and only redeems it on t
       "http://127.0.0.1:43773/#token=one-time",
       undefined,
     );
+    expect(harness.finishTailnet).toHaveBeenCalledWith("100.80.0.2:4871", true);
+    harness.prepareTailnet.mockResolvedValueOnce({
+      state: "running",
+      localUrl: "http://127.0.0.1:43774",
+    });
+    harness.clipboard.mockResolvedValue("https://mac.example.ts.net:8443/pair#token=metrics");
+    await act(async () => button("Scan again").click());
+    await act(async () => button("Paste pairing link").click());
+    await act(async () => button("submit").click());
+    expect(harness.prepareTailnet).toHaveBeenLastCalledWith("https://mac.example.ts.net:8443", "");
+    expect(harness.connectPress).toHaveBeenLastCalledWith(
+      "http://127.0.0.1:43774/#token=metrics",
+      undefined,
+    );
+    harness.prepareTailnet.mockRejectedValueOnce(new Error("Native connection unavailable"));
+    await act(async () => button("submit").click());
+    expect(harness.finishTailnet).toHaveBeenLastCalledWith(
+      "https://mac.example.ts.net:8443",
+      false,
+    );
+    expect(harness.connectPress).toHaveBeenCalledTimes(2);
+    expect(button("submit").disabled).toBe(false);
     harness.clipboard.mockResolvedValue("http://192.168.0.5:3773/pair#token=second");
     await act(async () => button("Scan again").click());
     await act(async () => button("Paste pairing link").click());
     expect(button("submit").disabled).toBe(true);
     act(() => button("Direct").click());
     await act(async () => button("submit").click());
-    expect(harness.prepareTailnet).toHaveBeenCalledTimes(1);
+    expect(harness.prepareTailnet).toHaveBeenCalledTimes(3);
     expect(harness.connectPress).toHaveBeenLastCalledWith(
       "http://192.168.0.5:3773/#token=second",
       undefined,
     );
+  } finally {
+    act(() => root.unmount());
+    harness.embedded = false;
+  }
+});
+
+it("allows a system paste into Address when iOS declines a clipboard read", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.stubGlobal("__DEV__", false);
+  harness.embedded = true;
+  harness.clipboard.mockRejectedValueOnce(new Error("Clipboard unavailable"));
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    act(() => root.render(<ConnectionsNewRouteScreen route={{ params: { mode: "tailnet" } }} />));
+    await act(async () =>
+      container
+        .querySelector<HTMLButtonElement>('button[aria-label="Paste pairing link"]')!
+        .click(),
+    );
+    expect(container.querySelector('input[aria-label="Address"]')).not.toBeNull();
+    expect(container.textContent).toContain("Touch and hold Address");
+    expect(
+      container.querySelector<HTMLButtonElement>('button[aria-label="submit"]')?.disabled,
+    ).toBe(true);
   } finally {
     act(() => root.unmount());
     harness.embedded = false;
