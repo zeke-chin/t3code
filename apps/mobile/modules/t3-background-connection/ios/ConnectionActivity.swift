@@ -30,10 +30,26 @@ public final class ConnectionActivity {
   private var failed = false
 
   init() {
-    // A killed app can leave its last card behind until the system dismisses it.
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(endOnTermination), name: UIApplication.willTerminateNotification, object: nil
+    )
+    // iOS can kill a suspended app without posting a termination notification.
     for old in Card.activities {
       Task { await old.end(nil, dismissalPolicy: .immediate) }
     }
+  }
+
+  @objc private func endOnTermination() {
+    guard card != nil else { return }
+    // UIKit can exit as soon as this callback returns. End off the main actor and bound the wait.
+    let finished = DispatchSemaphore(value: 0)
+    Task.detached(priority: .userInitiated) {
+      for activity in Card.activities {
+        await activity.end(nil, dismissalPolicy: .immediate)
+      }
+      finished.signal()
+    }
+    _ = finished.wait(timeout: .now() + .milliseconds(250))
   }
 
   var settings: [String: Any] {
